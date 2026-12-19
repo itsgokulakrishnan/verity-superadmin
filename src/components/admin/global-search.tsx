@@ -95,7 +95,10 @@ export function GlobalSearch() {
             onFocus={() => setOpen(true)}
             placeholder="Search platform records…"
             aria-label="Search platform records"
-            aria-expanded={open}
+            role="combobox"
+            aria-autocomplete="list"
+            aria-haspopup="listbox"
+            aria-expanded={open && query.trim().length >= 2}
             aria-controls="global-search-results"
           />
           <button type="button" className="search-close" onClick={() => setOpen(false)} aria-label="Close search">

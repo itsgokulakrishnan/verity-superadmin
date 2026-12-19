@@ -8,6 +8,11 @@ import {
   isAllowedAuthEndpoint,
   isSameOriginMutation,
 } from "../src/lib/admin/auth-proxy";
+import {
+  csvCell,
+  normalizeBusinessDomain,
+  validCalendarDate,
+} from "../src/lib/admin/business-domain";
 
 test("admin role validation accepts only provisioned roles", () => {
   for (const role of [
@@ -37,6 +42,32 @@ test("role permissions prevent cross-domain access", () => {
   assert.equal(hasAdminPermission("finance_manager", "customers.read"), false);
   assert.equal(hasAdminPermission("analyst", "analytics.read"), true);
   assert.equal(hasAdminPermission("analyst", "admins.manage"), false);
+  assert.equal(hasAdminPermission("analyst", "businesses.export"), true);
+  assert.equal(hasAdminPermission("analyst", "businesses.account.manage"), false);
+  assert.equal(hasAdminPermission("moderator", "businesses.account.manage"), false);
+  assert.equal(hasAdminPermission("support_agent", "businesses.listings.review"), true);
+  assert.equal(hasAdminPermission("support_agent", "businesses.categories.manage"), false);
+  assert.equal(hasAdminPermission("super_admin", "businesses.categories.manage"), true);
+  assert.equal(hasAdminPermission("verification_officer", "businesses.claims.manage"), true);
+  assert.equal(hasAdminPermission("verification_officer", "businesses.verification.manage"), true);
+  assert.equal(hasAdminPermission("verification_officer", "businesses.gstin.read"), true);
+  assert.equal(hasAdminPermission("verification_officer", "businesses.evidence.read"), true);
+  assert.equal(hasAdminPermission("verification_officer", "businesses.evidence.review"), true);
+  assert.equal(hasAdminPermission("finance_manager", "finance.evidence.read"), true);
+  assert.equal(hasAdminPermission("finance_manager", "businesses.evidence.read"), false);
+  assert.equal(hasAdminPermission("analyst", "businesses.evidence.read"), false);
+  assert.equal(hasAdminPermission("verification_officer", "businesses.merge"), false);
+  assert.equal(hasAdminPermission("support_agent", "businesses.contacts.read"), true);
+  assert.equal(hasAdminPermission("analyst", "businesses.contacts.read"), false);
+  assert.equal(hasAdminPermission("verification_officer", "businesses.export"), false);
+});
+
+test("business data helpers normalize domains and prevent spreadsheet formulas", () => {
+  assert.equal(normalizeBusinessDomain("https://www.example.com/contact"), "example.com");
+  assert.equal(normalizeBusinessDomain("javascript:alert(1)"), null);
+  assert.equal(csvCell("=SUM(A1:A2)"), "\"'=SUM(A1:A2)\"");
+  assert.equal(validCalendarDate("2026-02-28"), true);
+  assert.equal(validCalendarDate("2026-02-30"), false);
 });
 
 test("auth proxy allows only session reads and sign-in/sign-out posts", () => {

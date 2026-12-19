@@ -1,5 +1,6 @@
 import "server-only";
 import type { NextRequest } from "next/server";
+import type { Pool, PoolClient } from "pg";
 import { getPool } from "@/lib/admin/db";
 import {
   hasAdminPermission,
@@ -121,8 +122,9 @@ export async function recordAdminAction(
   action: string,
   resource: string,
   metadata: Record<string, string | number | boolean | null> = {},
+  executor: Pool | PoolClient = getPool(),
 ): Promise<void> {
-  await getPool().query(
+  await executor.query(
     `INSERT INTO platform_admin_audit_logs
       (actor_user_id, action, resource, metadata)
      VALUES ($1, $2, $3, $4::jsonb)`,

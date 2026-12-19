@@ -18,7 +18,6 @@ import {
   LayoutDashboard,
   Menu,
   Package,
-  Search,
   Settings,
   Shield,
   ShieldAlert,
