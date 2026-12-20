@@ -40,9 +40,20 @@ async function proxy(
     }
   }
 
+  const upstreamUrl = new URL(`${authBaseUrl}/${path}`);
+  const verifier = method === "GET"
+    ? request.nextUrl.searchParams.get("neon_auth_session_verifier")
+    : null;
+  if (verifier) {
+    if (verifier.length > 4096) {
+      return NextResponse.json({ error: "Authentication verifier is invalid." }, { status: 400 });
+    }
+    upstreamUrl.searchParams.set("neon_auth_session_verifier", verifier);
+  }
+
   let upstream: Response;
   try {
-    upstream = await fetch(`${authBaseUrl}/${path}`, {
+    upstream = await fetch(upstreamUrl, {
       method,
       headers: {
         accept: request.headers.get("accept") || "application/json",

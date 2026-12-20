@@ -21,6 +21,14 @@ import {
   maskPhone,
   parseCustomerPage,
 } from "../src/lib/admin/customer-directory";
+import {
+  isSupportCategory,
+  isSupportPriority,
+  isSupportStatus,
+  normalizeSupportTags,
+} from "../src/lib/admin/support";
+import { parseCmsContentInput, CmsValidationError } from "../src/lib/admin/cms-input";
+import { sanitizeCmsMarkdown } from "../src/lib/admin/cms";
 
 test("admin role validation accepts only provisioned roles", () => {
   for (const role of [
@@ -44,6 +52,61 @@ test("only active administrative memberships authorize accounts", () => {
   assert.equal(isActiveAdminMembership({ role: "customer", status: "active" }), false);
   assert.equal(isActiveAdminMembership({ role: "business_owner", status: "active" }), false);
   assert.equal(isActiveAdminMembership({ role: "super_admin", status: "suspended" }), false);
+});
+
+test("CMS permissions separate editing from publication and approval", () => {
+  assert.equal(hasAdminPermission("super_admin", "content.publish"), true);
+  assert.equal(hasAdminPermission("super_admin", "content.approve"), true);
+  assert.equal(hasAdminPermission("moderator", "content.read"), true);
+  assert.equal(hasAdminPermission("moderator", "content.edit"), true);
+  assert.equal(hasAdminPermission("moderator", "content.publish"), false);
+  assert.equal(hasAdminPermission("moderator", "content.approve"), false);
+  assert.equal(hasAdminPermission("support_agent", "content.read"), false);
+});
+
+test("CMS content accepts restricted Markdown and rejects stored HTML and unsafe links", () => {
+  assert.equal(
+    sanitizeCmsMarkdown("## Help\n\nRead [the guide](/help/account) or **contact support**."),
+    "## Help\n\nRead [the guide](/help/account) or **contact support**.",
+  );
+  for (const value of [
+    "<script>alert(1)</script>",
+    "![external image](https://example.test/image.png)",
+    "[unsafe](javascript:alert(1))",
+    "[protocol relative](//example.test/path)",
+    "[path traversal](/help/../private)",
+  ]) {
+    assert.throws(() => sanitizeCmsMarkdown(value));
+  }
+  const parsed = parseCmsContentInput({
+    contentKind: "page",
+    slug: "security-basics",
+    audience: "all",
+    title: "Security basics",
+    bodyMarkdown: "Safe **formatted** text.",
+    canonicalPath: "/page/security-basics",
+  });
+  assert.equal(parsed.bodyMarkdown, "Safe **formatted** text.");
+  assert.equal(parsed.canonicalPath, "/page/security-basics");
+  assert.throws(
+    () => parseCmsContentInput({
+      contentKind: "page",
+      slug: "unsafe-page",
+      audience: "all",
+      title: "Unsafe page",
+      bodyMarkdown: "<img src=x onerror=alert(1)>",
+    }),
+    CmsValidationError,
+  );
+  assert.throws(
+    () => parseCmsContentInput({
+      contentKind: "page",
+      slug: "a".repeat(121),
+      audience: "all",
+      title: "Long URL",
+    }),
+    CmsValidationError,
+  );
 });
 
 test("role permissions prevent cross-domain access", () => {
@@ -133,6 +196,21 @@ test("catalogue permissions separate read, listing moderation, and taxonomy mana
   assert.equal(hasAdminPermission("finance_manager", "categories.read"), false);
 });
 
+test("support permissions separate ticket access, PII, replies and management", () => {
+  assert.equal(hasAdminPermission("support_agent", "support.read"), true);
+  assert.equal(hasAdminPermission("support_agent", "support.reply"), true);
+  assert.equal(hasAdminPermission("support_agent", "support.note"), true);
+  assert.equal(hasAdminPermission("support_agent", "support.pii.read"), true);
+  assert.equal(hasAdminPermission("analyst", "support.read"), false);
+  assert.equal(hasAdminPermission("moderator", "support.reply"), false);
+  assert.equal(isSupportStatus("awaiting_response"), true);
+  assert.equal(isSupportStatus("escalated"), false);
+  assert.equal(isSupportPriority("urgent"), true);
+  assert.equal(isSupportCategory("privacy_deletion"), true);
+  assert.deepEqual(normalizeSupportTags(["Billing", "follow-up"]), ["billing", "follow-up"]);
+  assert.equal(normalizeSupportTags(["invalid tag"]), null);
+});
+
 test("customer identifiers are workspace-scoped and personal data masks safely", () => {
   assert.deepEqual(customerKeyParts("42:9"), { workspaceId: "42", customerId: "9" });
   assert.equal(customerKeyParts("42:9:1"), null);
@@ -155,13 +233,21 @@ test("business data helpers normalize domains and prevent spreadsheet formulas",
   assert.equal(validCalendarDate("2026-02-30"), false);
 });
 
-test("auth proxy allows only session reads and sign-in/sign-out posts", () => {
+test("auth proxy allows login, email verification, and recovery but never public Admin registration", () => {
   assert.equal(isAllowedAuthEndpoint("get-session", "GET"), true);
   assert.equal(isAllowedAuthEndpoint("get-session", "POST"), false);
   assert.equal(isAllowedAuthEndpoint("sign-in/email", "POST"), true);
   assert.equal(isAllowedAuthEndpoint("sign-in/email", "GET"), false);
+  assert.equal(isAllowedAuthEndpoint("sign-in/social", "POST"), true);
   assert.equal(isAllowedAuthEndpoint("sign-out", "POST"), true);
+  assert.equal(isAllowedAuthEndpoint("request-password-reset", "POST"), true);
+  assert.equal(isAllowedAuthEndpoint("reset-password", "POST"), true);
+  assert.equal(isAllowedAuthEndpoint("email-otp/send-verification-otp", "POST"), true);
+  assert.equal(isAllowedAuthEndpoint("email-otp/send-verification-otp", "GET"), false);
+  assert.equal(isAllowedAuthEndpoint("email-otp/verify-email", "POST"), true);
+  assert.equal(isAllowedAuthEndpoint("email-otp/verify-email", "GET"), false);
   assert.equal(isAllowedAuthEndpoint("sign-up/email", "POST"), false);
+  assert.equal(isAllowedAuthEndpoint("send-verification-email", "POST"), false);
   assert.equal(isAllowedAuthEndpoint("admin/set-role", "POST"), false);
 });
 

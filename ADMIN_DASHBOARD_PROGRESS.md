@@ -318,6 +318,7 @@ This phase delivers only the protected admin foundation, authentication, global 
 - The command validates pooled and direct database URLs, confirms the live database, Neon branch ID and endpoint ID are the authorized `verity-development` target, validates the matching Neon Auth URL, and requires the admin tables and local preview before provisioning.
 - Account creation uses Neon Managed Better Auth's email sign-up endpoint, then signs in through the existing same-origin Admin auth proxy. No public sign-up or admin-role endpoint was added to the dashboard.
 - The command grants `super_admin` only after successful sign-in, does not overwrite a different or suspended admin role, and records the assignment in the Admin audit log. It then checks session lookup, protected API/page access, sign-out and access denial after sign-out.
+- Added `npm run admin:verify-test-account` to find the already-provisioned active Super Admin account on the verified development branch, send an email-verification OTP through Managed Better Auth, accept the code only in a masked private terminal prompt, and confirm the resulting verification state from the database. It does not expose a public verification route or bypass Auth.
 - Hardened the existing `admin:grant` command to use only the authorized development branch and direct connection.
 - Fixed recurring dev stylesheet/chunk 404s by assigning development builds to `.next-dev` and production builds to `.next`; added generated-dev output to Git and ESLint ignores. This prevents a production build from replacing assets served by a running dev preview.
 
@@ -328,10 +329,168 @@ This phase delivers only the protected admin foundation, authentication, global 
 - The previous shared-output dev process had a stale webpack chunk failure (`MODULE_NOT_FOUND`) and briefly returned HTTP 500 for `/login`; after the isolated-output restart, repeated login loads and assets remained healthy.
 - Unauthenticated checks: `/admin` redirected to `/login` (307), `/api/admin/session` returned 401, and the Admin auth proxy rejected public sign-up (404).
 - `npm run typecheck`, `npm run lint`, `npm run test:security` (10/10), `npm run build`, JavaScript syntax checks, and `git diff --check` passed. A typecheck run concurrent with `next build` briefly failed while Next regenerated `.next/types`; rerunning it after the build completed passed.
-- No auth user, membership or audit record was created in this session: setup requires the owner to enter their email/password privately in a terminal. No migrations or production database/configuration changes were made.
+- A read-only check after the setup attempt found a development Auth account with a password credential, active `super_admin` membership and the setup audit event. The account's email-verification flag is false. An Auth verification-email request had previously been accepted, but mailbox delivery and code entry were not confirmed; verification codes expire and must be requested again if stale. No email, password, user ID or token was read or recorded.
+- The reported sign-in returned HTTP 401 before the setup command could run its session checks. The account and role exist, but that attempt's cause cannot be distinguished without the private credentials or Auth error code. The setup command now reports a safe Auth error code when available instead of treating all 401 responses as an email-verification failure.
+- Neon documentation confirms email verification by code uses Managed Better Auth Email OTP (`emailOtp.sendVerificationOtp` with `email-verification`, then `emailOtp.verifyEmail`). The private command uses those Auth endpoints and never changes branch Auth settings.
+- No migrations or production database/configuration changes were made during account troubleshooting.
 
 ### Remaining blockers
 
-- Run `npm run admin:create-test-account` from the Super Admin repository in a private terminal. If Neon Auth requires email verification, verify the account and rerun the command. The command itself will execute the authenticated HTTP session, permission, protected-route and logout checks after credentials are entered.
+- Do not create a duplicate account. Run `npm run admin:verify-test-account` in a private terminal, enter the existing account email, and enter the newly received six-digit code at the masked prompt. Then try the Admin login with the original password used to set up the account. If the code is not delivered or Auth rejects the password, inspect the specific safe error code and branch-level Managed Auth email/verification configuration; do not bypass verification or alter the stored password directly.
 - Authenticated interactive browser testing and an authenticated ordinary customer/business-account denial test remain pending because no credentials were entered here. Automated authorization tests confirm that missing, customer/business, and suspended memberships do not authorize an account; unauthenticated route denial and disabled public admin sign-up were verified live.
 - `NEON_AUTH_JWKS_URL` is not present in the Super Admin local environment. The current Admin login validates Neon Auth sessions through `get-session` and does not use JWKS; configure the matching development JWKS URL only if a future Admin flow requires JWT verification.
+
+## Phase 09 — Platform Support and Ticket Management
+
+### Completed
+
+- Added the shared Admin support inbox for Consumer enquiries and Business support requests, with search, category/priority/status/source filters, unassigned and overdue views, sorting, pagination, staff assignment, and ticket-level conversation/history.
+- Added ticket operations for public replies, private internal notes, status/priority/category/deadline/tag changes, escalation, duplicate linking, related-record links, resolution summaries, reopening, saved response templates, and configurable priority-based response/resolution SLAs. Ticket changes, messages and administrative actions are recorded in the append-only support/audit histories.
+- Added database-derived totals, unresolved/overdue counts, first-response and resolution metrics, category/priority breakdowns, staff workload, monthly created/resolved trends, and permission-gated satisfaction statistics. Resolution metrics use immutable status-event history so reopening a ticket does not erase its earlier resolution record.
+- Connected existing Business support requests to shared tickets through a database trigger/backfill. Admin assignment/status changes synchronize to the Business request; public replies/status changes create existing workspace notifications. Business users can view public conversation history and reply/reopen through the existing authenticated workspace flow; internal notes are excluded.
+- Added Consumer enquiry and optional satisfaction-feedback endpoints/UI. Consumer enquiries are contact-detail records only; persistent Consumer authentication and customer accounts are not represented as implemented. Feedback tokens and intake rate-limit identifiers are stored hashed. Customer email/WhatsApp/SMS notifications remain disabled.
+- Added granular support permissions, permission-controlled PII/feedback access, active-admin assignment validation, audit records, same-origin/rate-limited Consumer intake, and explicit unavailable/empty/error states. Attachments remain disabled pending secure storage and malware scanning.
+
+### Database changes and safety
+
+- Dry-ran and applied additive migrations `012_admin_platform_support.sql` and `013_admin_support_sla_trigger_fix.sql` only to the explicitly verified `verity-development` branch (`br-falling-frog-be8oqcyu`, endpoint `ep-sweet-rice-bebkkoz6`, database `neondb`) through the direct connection. Migration 013 resolves an ambiguous PL/pgSQL SLA-policy column/variable reference discovered by the first integration run.
+- The Admin migration runner now loads the local environment and validates both configured direct/pooled database URLs plus the connected Neon database, branch and endpoint before migration writes.
+- The database-backed support test passed 1/1. It covered Business ticket creation, SLA defaults, staff assignment, public/internal replies, escalation, resolution/reopening history, Business status synchronization, public-message visibility, workspace notification/audit rows, Consumer enquiry and feedback, permissions, and resolution/monthly analytics. Fixtures were rolled back; a follow-up read-only check confirmed zero support tickets and zero Business support requests remain, with migrations 012 and 013 recorded as applied.
+- No production database was accessed or modified.
+
+### Validation
+
+- Admin: `npm run typecheck`, `npm run lint`, `npm run build`, `npm run test:security` (11/11), `npm run test:support:database` (1/1), and `git diff --check` passed.
+- Business: `npm test` passed 25 tests with 3 unrelated opt-in database tests skipped; build checks for all 33 dashboard screens/routes, JavaScript syntax checks, and `git diff --check` passed.
+- Consumer: all 9 tests passed, including support intake/validation/same-origin checks; typecheck, lint, production build, and `git diff --check` passed.
+
+### Remaining limitations
+
+- Authenticated Admin/Business browser workflows and a complete live cross-application browser acceptance run remain unverified. Business synchronization is covered by the shared-database integration test, not an authenticated browser session.
+- Consumer account authentication is not implemented. Consumer ticket history is therefore not presented as an authenticated account feature; customer notifications are prepared for future authentication/integration work but are not sent.
+- External email, WhatsApp and SMS delivery remains deferred. Attachments remain unavailable until secure object storage, malware scanning and retention are configured.
+- Related-record links are supported only for existing workspace-scoped records; no external email or notification provider was configured or exercised.
+
+## Phase 10 — Content Management and CMS
+
+### Completed
+
+- Implemented the `/admin/content` CMS with permission-gated pages, homepage/page sections, help articles and FAQs, policies, announcements, categories, navigation, redirects, approved media references, revision history/restoration, scheduling, editorial assignment/notes, previews, and database-derived content analytics.
+- Added server-side content validation and safe Markdown-only rendering. HTML, embedded images, unsafe links, malformed slugs/paths, duplicate canonical URLs, redirect loops, and category-parent cycles are rejected. Legal policies require the current revision to be approved before publishing or scheduling.
+- Publication uses immutable snapshots: editing a live item keeps its previous published content visible until the new version is published; future scheduled versions remain private until due. Navigation and redirect edits also preserve their prior published snapshots. Publishing invalidates the public surface through database-backed reads; no external cache integration is required.
+- Connected published content to the Consumer site: homepage sections/hero, featured items, announcements, page/policy/help article routes, configured navigation, page SEO metadata, feedback, dynamic sitemap entries, and published redirects. Consumer helpfulness feedback is anonymous and is not represented as a persistent customer account.
+- Connected business-audience help/policy content and announcements to the Business portal. Authenticated workspace administrators can accept an exact published policy revision; the acceptance is recorded against the user/workspace, mirrored to workspace consent records, and audited. Consumer policy acceptance is not claimed because persistent Consumer authentication is not implemented.
+- Media uploads remain disabled. The directory only permits existing public images with a clean malware scan; the read-only inventory found no eligible assets.
+
+### Database changes and safety
+
+- Dry-ran and applied additive migration `014_admin_content_management.sql` only to the explicitly verified `verity-development` branch (`br-falling-frog-be8oqcyu`, endpoint `ep-sweet-rice-bebkkoz6`, database `neondb`) through the direct, branch-guarded migration runner. Migrations 012 and 013 were already applied. No production database was accessed or modified.
+- A development database integration test passed 1/1. Transactional fixtures exercised draft privacy, audience filtering, publish snapshots, preserved live content while editing/restoring revisions, due/future scheduling, policy approvals and idempotent workspace acceptance, helpfulness statistics, and navigation/redirect snapshot behavior. The transaction rolled back; a branch-guarded read-only check confirmed zero leftover CMS test content, feedback, acceptances, navigation, redirects, or workspaces and confirmed migration 014 is recorded.
+- Final read-only counts on the authorized branch: 0 CMS content records, 9 seeded help categories, 0 eligible scanned public media assets, and 0 test fixtures.
+
+### Validation
+
+- Admin: typecheck passed; security and CMS validation tests passed 13/13; database integration passed 1/1; lint and production build passed with one `next/no-img-element` warning in the approved-media preview; `git diff --check` passed.
+- Consumer: typecheck, lint, production build, and server/API syntax checks passed. Evidence tests passed 2/2, support tests 3/3, and review-report tests 4/4.
+- Business: server/client syntax checks and the 33-screen/routes build passed; 25 tests passed and 3 unrelated opt-in database tests were skipped; `git diff --check` passed.
+
+### Remaining limitations
+
+- Authenticated Admin and Business browser workflows and a complete live cross-application browser acceptance run remain unverified. Database integration covered publication/storage semantics, not authenticated HTTP/API calls.
+- The development database currently has no editor-created CMS pages or approved media assets; the CMS is functional but public content must still be authored and approved by authorized staff.
+- Business announcements display in the portal but do not yet create persistent workspace notifications. External email, WhatsApp, SMS, and other integrations remain deferred.
+- New uploads remain disabled until secure storage and malware scanning are configured. Consumer account authentication and per-account policy acceptance remain unavailable.
+
+## Cross-application authentication — current status (2026-12-20)
+
+This update supersedes earlier phase notes that described Consumer sign-in as preview-only or Business authentication as email/password-only.
+
+### Implemented
+
+- Consumer, Business, and Super Admin now use the existing Managed Better Auth service on `verity-development` for email/password sign-in, Google sign-in, email verification, password recovery, session restoration, and sign-out. OAuth verifier forwarding is handled by each app's same-origin Auth proxy.
+- Consumer account APIs require the current Auth session. Review submissions use the verified session user ID; historical reviews are not linked by matching an email address. Support enquiries can retain contact-only identity when submitted without an authenticated Consumer session.
+- Business sign-in and signup are connected to the existing workspace membership model; session authentication does not bypass workspace membership or tenant checks.
+- Super Admin public registration remains disabled. Server-side Admin membership and permission checks determine access; Google authentication does not create an Admin role. A private, development-branch-guarded account setup command requires email verification before granting the initial Super Admin role.
+- Fixed the private Admin setup command's verification query to use Neon Auth's actual `"emailVerified"` column. The previous `email_verified` column name did not exist and prevented reliable verification-state handling.
+- Applied additive migration `015_consumer_account_auth.sql` only to the verified `verity-development` branch. It adds nullable review-user linkage plus Consumer profile/notification tables and does not associate historical reviews. Production was not accessed or modified.
+- Added the Consumer development `NEON_AUTH_BASE_URL` to its ignored local `.env.local`, matching the already-configured Business/Admin development Auth endpoint. No credential was added to source control.
+- Google was already enabled on this branch with Neon's shared development credentials; no provider credentials were added or replaced. Added explicit local trusted origins for Admin, Business, and Consumer, including the Consumer's `127.0.0.1` origin.
+
+### Validation and actual results
+
+- Development Auth session and JWKS endpoints returned HTTP 200; Auth configuration and database branch/endpoint were checked against `verity-development`.
+- Read-only branch-guarded inspection found two active development Super Admin memberships; both linked Auth users are email-unverified and have password credentials. Because branch Auth requires email verification, this is the likely cause of the earlier HTTP 401; the supplied password was not available to test, so it remains a possible additional cause.
+- Google OAuth initiation through each app proxy returned HTTP 200 and handed off to `accounts.google.com` with HTTP 302. This confirms provider configuration and callback-origin acceptance, but not a completed Google login or session.
+- Live unauthenticated checks returned Admin `/api/admin/session` HTTP 401 and `/admin` redirect 307 to `/login`. Admin permission tests passed 13/13, including non-admin membership denial.
+- Added an Admin login verification step: an email-verification-required sign-in now offers an explicit OTP request, six-digit entry, and verification before the user signs in again. The same-origin proxy only allows the two required OTP endpoints; public Admin registration remains blocked. The development account and database were not changed while adding this UI.
+- The Neon shared email provider is configured, but Neon does not support its test-email operation with the shared provider. No diagnostic email was sent; real OTP delivery still needs to be confirmed in the account mailbox.
+- Restarted all three local previews: Consumer `http://127.0.0.1:5173/#/auth/signin`, Business `http://localhost:4174/screens/business_login.html`, and Admin `http://localhost:3000/login`. Consumer `/`, `/api/health`, and Auth session returned HTTP 200; Business login returned HTTP 200; Admin `/login` returned HTTP 200. Admin stylesheet returned HTTP 200, and Consumer/Business sign-in pages rendered with their existing styles.
+- Port 4173 was occupied by an unrelated local project and was left untouched. Started this Business preview on port 4174 instead; that origin is included in the development Auth trusted-domain list.
+- Admin typecheck and production build passed. Admin security/auth tests passed 13/13. ESLint completed with 25 warnings and no errors.
+- Admin Consumer-auth and support database integration tests each passed 1/1 on the branch-guarded development connection; fixtures were transactionally rolled back. The support test covered Business ticket synchronization, replies, assignments, escalation, resolution/reopening, permissions, and notification behavior. The Consumer-auth database test covered schema linkage and ensured internal support notes do not create customer notifications.
+- Business `npm test` passed 27 tests; 3 opt-in database tests were skipped. Business production build passed. No separate Business lint or typecheck scripts are configured.
+- Consumer Auth API tests passed 3/3 and Auth Playwright tests passed 5/5 using mocked Auth responses. Consumer typecheck, lint, and production build passed. These mocked browser tests validate UI behavior but do not establish a real authenticated session.
+- Admin and Business were not browser-tested with an authenticated account. The existing development Super Admin test account remains unverified; a previous sign-in attempt returned HTTP 401. No new account was created and no verification was bypassed.
+
+### Remaining blockers and configuration
+
+- A controlled mailbox and authorized test accounts are still needed to verify real email verification, password reset, email/password login, logout, session persistence/expiry, completed Google OAuth, cross-provider account linking, and authenticated browser flows across all three applications. Account-linking collision behavior has not been exercised; the apps do not link accounts using an unverified email match.
+- The Admin OTP UI is implemented, but actual code delivery and successful entry remain unverified until the user requests a code through the login page and checks the mailbox.
+- The development branch uses Neon's shared Google credentials, which are for internal development/pre-production testing only. Production requires VERITY-owned Google OAuth credentials, provider callback URLs of `{NEON_AUTH_BASE_URL}/callback/google`, and trusted application origins. The production origins and credentials were not supplied or configured.
+- The current development email provider is Neon's shared provider. Configure custom SMTP for production delivery and register the production application name and trusted domains; disable localhost access on the production Auth branch. Verification-code delivery was not tested.
+- Consumer's Auth base URL is now present only in the ignored local environment. Set the matching branch-specific `NEON_AUTH_BASE_URL` in each deployed Consumer environment; Business and Admin deployments also require their matching branch Auth URLs. Admin's current server-side session validation does not require `NEON_AUTH_JWKS_URL`.
+- To create or configure your own development Super Admin account, run `npm run admin:create-test-account` from a private interactive terminal in the Admin repository. It prompts for email, masks the password, requests an OTP when needed, signs in through Managed Auth, and grants the `super_admin` membership only after verification. It reuses an existing account and will not overwrite a different or inactive role. If the password is rejected, use **Forgot password?** at the Admin login and rerun the command; no role is granted on failed authentication.
+- No additional Neon Console action is required for local development: shared Google is enabled, shared email/OTP is configured, and the localhost trusted origins are present. Production still requires VERITY-owned Google OAuth credentials and callback registration, production trusted origins, custom SMTP, and localhost access disabled. The production origins and credentials were not supplied.
+- Real email/OAuth tests, production configuration, and authenticated customer/business denial tests remain outstanding. No production database or Auth configuration was accessed or changed.
+
+## Phase 11 — Platform Notifications
+
+### Completed
+
+- Added a shared in-app notification directory spanning Consumer, Business, and Admin records, with search, platform/category/priority/read-state filters, pagination, unread/delivery indicators, and permission-gated message bodies.
+- Added category preferences with mandatory security/policy categories, transactional/promotional defaults, preference history, versioned templates, campaign drafts/previews/scheduling/publication/cancellation, campaign run statistics, and record-backed analytics.
+- Connected campaign delivery to verified, active Neon Auth users and existing Consumer accounts, Business workspaces/memberships, and active Admin memberships. Business notifications remain workspace-scoped; read state is taken from each platform's existing feed.
+- Wired Admin support assignment/escalation and public Consumer support replies to in-app notifications. Internal support notes do not notify customers. Campaign IDs and per-recipient idempotency keys prevent duplicate campaign deliveries.
+- Added granular read, analytics, PII, template, and campaign permissions; server-side authorization, audit events, same-platform deep-link validation, and loading/empty/error/confirmation states. No file uploads or external delivery channels were enabled.
+
+### Database changes and actual records
+
+- Applied migrations `016_platform_notifications.sql` and `017_notification_escalation_recipient_idempotency.sql` only through the branch-guarded direct-connection migration runner. The runner verified the configured `verity-development` database (`neondb`, branch `br-falling-frog-be8oqcyu`, endpoint `ep-sweet-rice-bebkkoz6`). No production database was accessed or modified.
+- The database-backed integration test passed 1/1 and rolled back all fixtures. It covered template revision creation, audience targeting across feeds, duplicate campaign prevention, mandatory/opt-out preference behavior, due scheduled delivery, workspace-scoped Business delivery, Admin assignment/escalation, public-vs-internal Consumer support replies, and delivery status/run records.
+- A branch-guarded read-only check after the test found 0 Consumer notifications, 0 Business notifications, 0 Admin notifications, 17 active categories, 0 templates, 0 campaigns, 0 campaign runs, and 0 leftover test tickets. Analytics therefore correctly reports zero historical activity until records are generated.
+- The escalation idempotency correction gives each administrator a distinct key, ensuring a multi-admin escalation notifies each eligible Super Admin.
+
+### Validation
+
+- Admin: typecheck passed; security/permission suite passed 16/16; lint completed without errors; production build passed.
+- Consumer: typecheck, lint, and production build passed; evidence tests passed 2/2 and support tests passed 3/3.
+- Business: `npm test` passed 27 tests, with 3 opt-in database tests skipped; build checks for 33 screens/routes and JavaScript syntax checks passed.
+- No authenticated cross-application browser acceptance run was performed. Database integration verifies shared writes and tenant scoping, not a live authenticated browser session.
+
+### Remaining limitations
+
+- Scheduled campaigns are processed only when the authorized Admin processor action runs; no recurring worker is configured, so exact-time delivery is not guaranteed. Failed runs are recorded and may be retried on a later processor invocation.
+- In-app delivery only is implemented. Email, SMS, WhatsApp, and push delivery remain deferred; no delivery is reported for those channels.
+- Automatic event integration includes existing Business notification emitters plus Admin support assignment/escalation and public Consumer support replies. A centralized background retry worker for every event family is not configured.
+- The current development database contains no notification history, templates, or campaigns. Live delivery metrics and historical trends will remain zero until actual events or authorized campaigns create records.
+
+### Admin Phase 12 — Platform Analytics and Reporting
+
+- Replaced the Platform Analytics placeholder with database-backed customer, business, catalogue, review, trust/safety, support, customer-issue, and in-app notification metrics. Date filters use UTC calendar boundaries, equal-length previous-period comparisons, daily trends, rating/category breakdowns, and sample-size/coverage indicators. No historical reviews are linked by email.
+- Business account totals use registered workspaces; active/inactive and verified/unverified states are explicit. Published review totals combine the Consumer and Business sources and disclose that cross-source deduplication is unavailable. Product/service review counts use the existing review links.
+- Revenue, projected MRR/ARR, recorded collections/refunds, subscription activity, churn, and billing exports reuse the existing Finance API and its permission/audit rules rather than introducing competing finance calculations.
+- Added an aggregate-only Reports Centre with predefined report groups, custom date ranges, per-admin saved configurations, printable output, CSV export, generation history, export audit events, and separate report read/manage/export permissions. Scheduled execution and external delivery remain disabled.
+- Applied only `018_platform_analytics_reports.sql` through the guarded migration runner to `verity-development` (`neondb`, branch `br-falling-frog-be8oqcyu`, endpoint `ep-sweet-rice-bebkkoz6`). Migrations `001`–`017` were already recorded as applied. Production was not accessed or modified.
+
+### Database-backed results and actual development records
+
+- `npm run test:analytics:database` passed 3/3 tests. The integration test used a transaction and verified aggregate deltas for a Consumer profile/review, Business workspace/listing, product/service, product/service reviews, published response, period filtering/comparison, saved-report upsert, and report history; all fixture writes were rolled back.
+- The test also checks role boundaries and spreadsheet-formula-safe CSV quoting. `npm run test:security` passed 16/16 tests.
+- A branch-guarded read-only check after the integration run confirmed: 1 non-deleted Business workspace; 0 Consumer profiles; 0 non-sample Business listings; 0 published Consumer or Business reviews; 0 approved active products/services; 0 support tickets; 0 customer-issue cases; 0 in-app notifications; and 0 saved reports/report runs. Migration 018 is recorded as applied. Metrics therefore show actual sparse-development data rather than sample values.
+
+### Validation and remaining limitations
+
+- Admin `npm run typecheck`, `npm run lint`, and `npm run build` passed. Full lint exits successfully; its existing warnings are outside the analytics files. Targeted analytics lint passed without warnings.
+- Opening `/admin/analytics` without an authenticated admin session redirected to the existing sign-in page. No authenticated browser session was available, so interactive post-login UI acceptance was not performed.
+- Consumer geography, traffic/session engagement, retention cohorts, historical moderation-state snapshots, false-positive rates, moderation turnaround, and normalized product/service experience ratings are unavailable in current source records. Business category counts are listing-record counts and are not deduplicated across workspaces. Support response-time detail remains in the existing Support analytics module.
+- Finance reports and billing CSV remain in the existing Finance module. Analytics CSV contains aggregate metrics only. Scheduled report execution is not configured; no external reporting delivery was enabled.

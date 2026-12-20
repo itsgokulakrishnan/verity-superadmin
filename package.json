@@ -8,16 +8,23 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test:security": "tsx --test tests/security.test.ts tests/admin-setup.test.mjs",
-    "db:migrate": "node scripts/migrate.mjs",
+    "test:security": "tsx --test tests/security.test.ts tests/admin-setup.test.mjs tests/notifications.test.ts",
+    "db:migrate": "node --env-file-if-exists=.env.local scripts/migrate.mjs",
+    "test:content:database": "CONTENT_INTEGRATION=1 node --env-file-if-exists=.env.local --import tsx --test tests/content-database.test.ts",
+    "test:support:database": "SUPPORT_INTEGRATION=1 node --env-file-if-exists=.env.local --import tsx --test tests/support-database.test.ts",
+    "test:notifications:database": "NOTIFICATIONS_INTEGRATION=1 node --env-file-if-exists=.env.local --import tsx --test tests/notifications-database.test.ts",
+    "test:analytics:database": "PLATFORM_ANALYTICS_INTEGRATION=1 node --conditions=react-server --env-file-if-exists=.env.local --import tsx --test tests/platform-analytics-database.test.ts",
+    "test:consumer-auth:database": "CONSUMER_AUTH_INTEGRATION=1 node --env-file-if-exists=.env.local --test tests/consumer-account-auth.test.mjs",
     "admin:grant": "node scripts/grant-admin.mjs",
-    "admin:create-test-account": "node --env-file=.env.local scripts/create-admin-test-account.mjs"
+    "admin:create-test-account": "node --env-file=.env.local scripts/create-admin-test-account.mjs",
+    "admin:verify-test-account": "node --env-file=.env.local scripts/verify-admin-test-account.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1194.0",
     "@aws-sdk/s3-request-presigner": "^3.1194.0",
+    "@neon/auth": "^0.9.0",
     "lucide-react": "^0.468.0",
-    "next": "^15.5.7",
+    "next": "^16.2.11",
     "pg": "^8.13.1",
     "react": "^19.1.1",
     "react-dom": "^19.1.1"
@@ -28,7 +35,7 @@
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.8",
     "eslint": "^9.39.1",
-    "eslint-config-next": "^15.5.7",
+    "eslint-config-next": "^16.2.11",
     "tsx": "^4.20.6",
     "typescript": "^5.9.3"
   }

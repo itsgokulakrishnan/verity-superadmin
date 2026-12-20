@@ -4,6 +4,7 @@ import {
   assertDevelopmentAuthBaseUrl,
   assertDevelopmentDatabaseBranch,
   getDevelopmentDatabaseConnections,
+  getLocalAdminOrigin,
 } from "../scripts/development-database-target.mjs";
 
 const developmentEnvironment = {
@@ -20,6 +21,7 @@ test("account setup accepts only the authorized development database and Auth br
   assert.doesNotThrow(() =>
     assertDevelopmentAuthBaseUrl(developmentEnvironment.NEON_AUTH_BASE_URL),
   );
+  assert.equal(getLocalAdminOrigin("http://127.0.0.1:3000"), "http://127.0.0.1:3000");
   assert.throws(
     () => getDevelopmentDatabaseConnections({
       ...developmentEnvironment,
@@ -33,6 +35,10 @@ test("account setup accepts only the authorized development database and Auth br
       "https://production.neonauth.c-9.us-east-2.aws.neon.tech/neondb/auth",
     ),
     /authorized development branch/,
+  );
+  assert.throws(
+    () => getLocalAdminOrigin("https://admin.example.com"),
+    /localhost or 127.0.0.1/,
   );
 });
 

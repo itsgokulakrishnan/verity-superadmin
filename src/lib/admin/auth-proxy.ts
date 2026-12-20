@@ -1,6 +1,14 @@
 export function isAllowedAuthEndpoint(path: string, method: string): boolean {
   if (path === "get-session") return method === "GET";
-  return ["sign-in/email", "sign-out"].includes(path) && method === "POST";
+  return [
+    "email-otp/send-verification-otp",
+    "email-otp/verify-email",
+    "request-password-reset",
+    "reset-password",
+    "sign-in/email",
+    "sign-in/social",
+    "sign-out",
+  ].includes(path) && method === "POST";
 }
 
 export function isSameOriginMutation(

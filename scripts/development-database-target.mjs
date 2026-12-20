@@ -5,6 +5,28 @@ export const developmentDatabaseTarget = Object.freeze({
   directHost: "ep-sweet-rice-bebkkoz6.c-9.us-east-2.aws.neon.tech",
 });
 
+export function getLocalAdminOrigin(value) {
+  let appUrl;
+  try {
+    appUrl = new URL(value || "http://localhost:3000");
+  } catch {
+    throw new Error("ADMIN_APP_URL must be a local development URL.");
+  }
+
+  if (
+    appUrl.protocol !== "http:" ||
+    !["localhost", "127.0.0.1"].includes(appUrl.hostname) ||
+    appUrl.username ||
+    appUrl.password ||
+    appUrl.pathname !== "/" ||
+    appUrl.search ||
+    appUrl.hash
+  ) {
+    throw new Error("ADMIN_APP_URL must use localhost or 127.0.0.1 over HTTP.");
+  }
+  return appUrl.origin;
+}
+
 export function getDevelopmentDatabaseConnections(environment = process.env) {
   const directConnectionString = environment.DATABASE_URL_UNPOOLED;
   const pooledConnectionString = environment.DATABASE_URL;

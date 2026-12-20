@@ -1,96 +1,15 @@
-import { createInterface } from "node:readline";
 import { Pool } from "pg";
 import {
   assertDevelopmentAuthBaseUrl,
   assertDevelopmentDatabaseBranch,
   getDevelopmentDatabaseConnections,
+  getLocalAdminOrigin,
 } from "./development-database-target.mjs";
-
-function getLocalAppOrigin(value) {
-  let appUrl;
-  try {
-    appUrl = new URL(value || "http://localhost:3000");
-  } catch {
-    throw new Error("ADMIN_APP_URL must be a local development URL.");
-  }
-
-  if (
-    appUrl.protocol !== "http:" ||
-    !["localhost", "127.0.0.1"].includes(appUrl.hostname) ||
-    appUrl.username ||
-    appUrl.password ||
-    appUrl.pathname !== "/" ||
-    appUrl.search ||
-    appUrl.hash
-  ) {
-    throw new Error("ADMIN_APP_URL must use localhost or 127.0.0.1 over HTTP.");
-  }
-  return appUrl.origin;
-}
-
-function promptHidden(label) {
-  return new Promise((resolve, reject) => {
-    let value = "";
-    const wasRaw = process.stdin.isRaw;
-
-    const finish = (error) => {
-      process.stdin.off("data", onData);
-      process.stdin.setRawMode(wasRaw);
-      process.stdout.write("\n");
-      if (error) reject(error);
-      else resolve(value);
-    };
-
-    const onData = (chunk) => {
-      for (const character of chunk.toString()) {
-        if (character === "\u0003" || character === "\u0004") {
-          finish(new Error("Account setup cancelled."));
-          return;
-        }
-        if (character === "\r" || character === "\n") {
-          finish();
-          return;
-        }
-        if (character === "\u007f" || character === "\b") {
-          const characters = Array.from(value);
-          if (characters.length) {
-            characters.pop();
-            value = characters.join("");
-            process.stdout.write("\b \b");
-          }
-          continue;
-        }
-        if (!/[\u0000-\u001f\u007f]/.test(character)) {
-          value += character;
-          process.stdout.write("*");
-        }
-      }
-    };
-
-    process.stdout.write(label);
-    process.stdin.setRawMode(true);
-    process.stdin.resume();
-    process.stdin.on("data", onData);
-  });
-}
+import { assertPrivateTerminal, promptHidden, promptLine } from "./private-prompt.mjs";
 
 async function promptCredentials() {
-  if (!process.stdin.isTTY || !process.stdout.isTTY) {
-    throw new Error("Run this setup command in a private interactive terminal.");
-  }
-
-  const readline = createInterface({
-    input: process.stdin,
-    output: process.stdout,
-  });
-  let email;
-  try {
-    email = (await new Promise((resolve) => {
-      readline.question("Admin test-account email: ", resolve);
-    })).trim();
-  } finally {
-    readline.close();
-  }
+  assertPrivateTerminal();
+  const email = (await promptLine("Admin test-account email: ")).trim();
 
   if (!email) throw new Error("An email address is required.");
   const password = await promptHidden("Password (minimum 12 characters): ");
@@ -139,7 +58,7 @@ async function postJson(url, body, origin, cookie) {
 async function run() {
   const { directConnectionString } = getDevelopmentDatabaseConnections();
   const authBaseUrl = assertDevelopmentAuthBaseUrl(process.env.NEON_AUTH_BASE_URL);
-  const appOrigin = getLocalAppOrigin(process.env.ADMIN_APP_URL);
+  const appOrigin = getLocalAdminOrigin(process.env.ADMIN_APP_URL);
   const pool = new Pool({
     connectionString: directConnectionString,
     application_name: "verity-admin-test-account-setup",
@@ -180,13 +99,14 @@ async function run() {
     password = credentials.password;
 
     const existing = await pool.query(
-      `SELECT id
+        `SELECT id, "emailVerified"
        FROM neon_auth."user"
        WHERE lower(email) = lower($1)
        LIMIT 1`,
       [credentials.email],
     );
     let userId = existing.rows[0]?.id;
+      let emailVerified = existing.rows[0]?.emailVerified === true;
 
     if (!userId) {
       const signup = await postJson(
@@ -208,14 +128,56 @@ async function run() {
       userId = signupResult.user.id;
     }
 
+    if (!emailVerified) {
+      if (existing.rows[0]) {
+        const verificationRequest = await postJson(
+          `${authBaseUrl.href.replace(/\/+$/, "")}/email-otp/send-verification-otp`,
+          { email: credentials.email, type: "email-verification" },
+          appOrigin,
+        );
+        if (!verificationRequest.ok) {
+          throw new Error(`Neon Auth could not send a verification code (HTTP ${verificationRequest.status}).`);
+        }
+      }
+      const code = await promptHidden("Email verification code: ");
+      if (!/^[0-9]{6}$/.test(code)) throw new Error("Enter the six-digit email verification code.");
+      const verification = await postJson(
+        `${authBaseUrl.href.replace(/\/+$/, "")}/email-otp/verify-email`,
+        { email: credentials.email, otp: code },
+        appOrigin,
+      );
+      if (!verification.ok) {
+        throw new Error(`Neon Auth rejected the email verification code (HTTP ${verification.status}).`);
+      }
+      const verified = await pool.query(
+        `SELECT "emailVerified" FROM neon_auth."user" WHERE id = $1`,
+        [userId],
+      );
+      emailVerified = verified.rows[0]?.emailVerified === true;
+      if (!emailVerified) throw new Error("Neon Auth did not confirm the email verification.");
+    }
+
     const signin = await postJson(
       `${appOrigin}/api/auth/sign-in/email`,
       { email: credentials.email, password, rememberMe: true },
       appOrigin,
     );
     if (!signin.ok) {
+      const failure = await readJson(signin, "Neon Auth rejected the sign-in request.");
+      const code =
+        failure &&
+        typeof failure === "object" &&
+        typeof failure.code === "string" &&
+        /^[A-Z0-9_]{1,80}$/.test(failure.code)
+          ? failure.code
+          : null;
+      if (code && /EMAIL.*(NOT_VERIFIED|VERIFICATION_REQUIRED)/.test(code)) {
+        throw new Error(
+          "Neon Auth requires email verification. Run npm run admin:verify-test-account, then retry sign-in.",
+        );
+      }
       throw new Error(
-        `Sign-in returned HTTP ${signin.status}. If email verification is required, verify the account and rerun this command.`,
+        `Neon Auth rejected the supplied email/password (HTTP ${signin.status}${code ? `, ${code}` : ""}). No Admin access was granted. If this account already exists, use Forgot password on the Admin sign-in page and rerun this command with the new password.`,
       );
     }
     const cookie = cookieHeader(signin);

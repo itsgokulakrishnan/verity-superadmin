@@ -28,7 +28,7 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { GlobalSearch } from "@/components/admin/global-search";
 import { MODULES } from "@/lib/admin/navigation";
 import type { AdminIdentity } from "@/lib/admin/auth";
@@ -80,7 +80,78 @@ export function AdminShell({ admin, permissions, children, preview = false }: Ad
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [accountError, setAccountError] = useState("");
+  const [adminNotifications, setAdminNotifications] = useState<{
+    id: string;
+    title: string;
+    body: string | null;
+    href: string;
+    category: string;
+    read_status: string;
+  }[]>([]);
+  const [notificationUnread, setNotificationUnread] = useState(0);
+  const [notificationLoading, setNotificationLoading] = useState(false);
+  const [notificationError, setNotificationError] = useState("");
   const permissionSet = useMemo(() => new Set(permissions), [permissions]);
+
+  useEffect(() => {
+    if (!notificationsOpen || preview) return;
+    let active = true;
+    setNotificationLoading(true);
+    setNotificationError("");
+    void fetch("/api/admin/notifications?scope=mine&pageSize=100", {
+      credentials: "same-origin",
+      cache: "no-store",
+    })
+      .then(async (response) => {
+        const payload: unknown = await response.json();
+        if (!response.ok || typeof payload !== "object" || payload === null) {
+          throw new Error(
+            typeof payload === "object" && payload !== null && "error" in payload
+              ? String(payload.error)
+              : "Notifications could not be loaded.",
+          );
+        }
+        return payload as {
+          items: typeof adminNotifications;
+          pagination: { unread: number };
+        };
+      })
+      .then((payload) => {
+        if (!active) return;
+        setAdminNotifications(payload.items);
+        setNotificationUnread(payload.pagination.unread);
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setNotificationError(error instanceof Error ? error.message : "Notifications could not be loaded.");
+      })
+      .finally(() => {
+        if (active) setNotificationLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [notificationsOpen, preview]);
+
+  async function markAdminNotificationRead(id: string) {
+    const response = await fetch("/api/admin/notifications", {
+      method: "PATCH",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ notificationId: id }),
+    });
+    const payload: unknown = await response.json();
+    if (!response.ok) {
+      throw new Error(
+        typeof payload === "object" && payload !== null && "error" in payload
+          ? String(payload.error)
+          : "Notification could not be updated.",
+      );
+    }
+    setAdminNotifications((items) => items.map((item) =>
+      item.id === id ? { ...item, read_status: "read" } : item));
+    setNotificationUnread((count) => Math.max(0, count - 1));
+  }
 
   const groups = useMemo(() => {
     const all = [
@@ -241,7 +312,7 @@ export function AdminShell({ admin, permissions, children, preview = false }: Ad
                   <button
                     type="button"
                     className={`icon-button topbar-notification${notificationsOpen ? " selected" : ""}`}
-                    aria-label="Notifications"
+                    aria-label={`Notifications${notificationUnread ? `, ${notificationUnread} unread` : ""}`}
                     aria-expanded={notificationsOpen}
                     onClick={() => {
                       setNotificationsOpen((open) => !open);
@@ -249,20 +320,51 @@ export function AdminShell({ admin, permissions, children, preview = false }: Ad
                     }}
                   >
                     <Bell size={18} />
+                    {notificationUnread > 0 && (
+                      <span className="notification-badge" aria-hidden="true">
+                        {notificationUnread > 99 ? "99+" : notificationUnread}
+                      </span>
+                    )}
                   </button>
                   {notificationsOpen && (
                     <section className="popover notification-popover" aria-label="Notifications">
                       <div className="popover-heading">
                         <strong>Notifications</strong>
-                        <span className="popover-muted">Admin</span>
+                        <Link className="popover-muted" href="/admin/notifications">View all</Link>
                       </div>
-                      <div className="popover-empty">
-                        <Bell size={20} aria-hidden="true" />
-                        <strong>No admin notifications</strong>
-                        <span>
-                          Notification delivery is not configured in this foundation phase.
-                        </span>
-                      </div>
+                      {notificationLoading ? (
+                        <p className="popover-empty">Loading notifications…</p>
+                      ) : notificationError ? (
+                        <p className="popover-empty" role="alert">{notificationError}</p>
+                      ) : adminNotifications.length ? (
+                        <div className="notification-popover-list">
+                          {adminNotifications.slice(0, 5).map((notification) => (
+                            <article className="notification-popover-item" key={notification.id}>
+                              <Link href={notification.href || "/admin/notifications"} className="notification-popover-copy">
+                                <strong>{notification.title}</strong>
+                                {notification.body && <span>{notification.body}</span>}
+                                <small>{notification.category.replaceAll("_", " ")}</small>
+                              </Link>
+                              {notification.read_status !== "read" && (
+                                <button
+                                  type="button"
+                                  className="notification-mark-read"
+                                  onClick={() => void markAdminNotificationRead(notification.id).catch((error: unknown) =>
+                                    setNotificationError(error instanceof Error ? error.message : "Notification could not be updated."))}
+                                >
+                                  Mark read
+                                </button>
+                              )}
+                            </article>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="popover-empty">
+                          <Bell size={20} aria-hidden="true" />
+                          <strong>No admin notifications</strong>
+                          <span>New assignments and escalations will appear here.</span>
+                        </div>
+                      )}
                     </section>
                   )}
                 </div>

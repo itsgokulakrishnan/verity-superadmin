@@ -10,6 +10,10 @@ import { CatalogManagement } from "@/components/admin/catalog-management";
 import { TrustSafetyManagement } from "@/components/admin/trust-safety-management";
 import { SubscriptionManagement } from "@/components/admin/subscription-management";
 import { FinanceManagement } from "@/components/admin/finance-management";
+import { SupportManagement } from "@/components/admin/support-management";
+import { ContentManagement } from "@/components/admin/content-management";
+import { NotificationManagement } from "@/components/admin/notification-management";
+import { PlatformAnalytics } from "@/components/admin/platform-analytics";
 import {
   ModerationAnalytics,
   ModerationManagement,
@@ -155,6 +159,64 @@ export default async function AdminModulePage({
         canRequestAdjustments={hasAdminPermission(admin.role, "finance.adjustments.request")}
         canApproveAdjustments={hasAdminPermission(admin.role, "finance.adjustments.approve")}
         canExport={hasAdminPermission(admin.role, "finance.export")}
+      />
+    );
+  }
+
+  if (path[0] === "support") {
+    return (
+      <SupportManagement
+        currentAdminUserId={admin.id}
+        canReadAnalytics={hasAdminPermission(admin.role, "support.analytics.read")}
+        canManage={hasAdminPermission(admin.role, "support.manage")}
+        canReply={hasAdminPermission(admin.role, "support.reply")}
+        canAddNotes={hasAdminPermission(admin.role, "support.note")}
+        canAssign={hasAdminPermission(admin.role, "support.assign")}
+        canEscalate={hasAdminPermission(admin.role, "support.escalate")}
+        canManageTemplates={hasAdminPermission(admin.role, "support.templates.manage")}
+        canManageSla={hasAdminPermission(admin.role, "support.sla.manage")}
+        canReadFeedback={hasAdminPermission(admin.role, "support.feedback.read")}
+        canReadPii={hasAdminPermission(admin.role, "support.pii.read")}
+      />
+    );
+  }
+
+  if (path[0] === "content") {
+    return (
+      <ContentManagement
+        canEdit={hasAdminPermission(admin.role, "content.edit")}
+        canPublish={hasAdminPermission(admin.role, "content.publish")}
+        canApprove={hasAdminPermission(admin.role, "content.approve")}
+        canManageSettings={hasAdminPermission(admin.role, "content.settings.manage")}
+        canReadMedia={hasAdminPermission(admin.role, "content.media.read")}
+        canReadAnalytics={hasAdminPermission(admin.role, "content.analytics.read")}
+      />
+    );
+  }
+
+  if (path[0] === "notifications") {
+    return (
+      <NotificationManagement
+        canReadAnalytics={hasAdminPermission(admin.role, "notifications.analytics.read")}
+        canManageTemplates={hasAdminPermission(admin.role, "notifications.templates.manage")}
+        canManageCampaigns={hasAdminPermission(admin.role, "notifications.campaigns.manage")}
+      />
+    );
+  }
+
+  if (path[0] === "analytics") {
+    const rangeEnd = new Date().toISOString().slice(0, 10);
+    const rangeStart = new Date(
+      Date.parse(`${rangeEnd}T00:00:00.000Z`) - 29 * 86400000,
+    ).toISOString().slice(0, 10);
+    return (
+      <PlatformAnalytics
+        canExport={hasAdminPermission(admin.role, "analytics.export")}
+        canReadReports={hasAdminPermission(admin.role, "analytics.reports.read")}
+        canManageReports={hasAdminPermission(admin.role, "analytics.reports.manage")}
+        canReadFinance={hasAdminPermission(admin.role, "finance.analytics.read")}
+        canExportFinance={hasAdminPermission(admin.role, "finance.export")}
+        initialRange={{ from: rangeStart, to: rangeEnd }}
       />
     );
   }

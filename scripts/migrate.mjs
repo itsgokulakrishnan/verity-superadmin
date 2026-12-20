@@ -1,19 +1,13 @@
 import { readFile, readdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { Pool } from "pg";
+import {
+  assertDevelopmentDatabaseBranch,
+  getDevelopmentDatabaseConnections,
+} from "./development-database-target.mjs";
 
-const connectionString =
-  process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL;
-
-if (!connectionString) {
-  throw new Error("Set DATABASE_URL_UNPOOLED or DATABASE_URL before migrating.");
-}
-
-if (connectionString.includes("-pooler") && !process.env.DATABASE_URL_UNPOOLED) {
-  throw new Error(
-    "Migrations require DATABASE_URL_UNPOOLED (a direct, non-pooled connection).",
-  );
-}
+const { directConnectionString: connectionString } =
+  getDevelopmentDatabaseConnections(process.env);
 
 const migrationsUrl = new URL("../migrations/", import.meta.url);
 const migrationsPath = fileURLToPath(migrationsUrl);
@@ -24,6 +18,7 @@ if (!migrations.length) throw new Error("No versioned SQL migrations were found.
 const pool = new Pool({ connectionString, max: 1 });
 
 try {
+  await assertDevelopmentDatabaseBranch(pool);
   await pool.query(
     `CREATE TABLE IF NOT EXISTS platform_admin_schema_migrations (
        version text PRIMARY KEY,
