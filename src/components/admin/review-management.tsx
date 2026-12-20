@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import Image from "next/image";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, Download, Search, ShieldAlert, Star } from "lucide-react";
 
@@ -73,6 +73,18 @@ interface ModerationCase {
   review_title: string;
   review_body: string;
   report_details: string | null;
+}
+interface CaseDecisionDraft {
+  action: string;
+  reason: string;
+  publicExplanation: string;
+}
+interface ManualCaseDraft {
+  source: "consumer" | "business";
+  targetType: "review" | "response" | "media" | "question" | "answer";
+  targetId: string;
+  categoryKey: string;
+  evidence: string;
 }
 
 async function responseJson<T>(response: Response): Promise<T> {
@@ -472,6 +484,11 @@ export function ModerationManagement() {
   const [category, setCategory] = useState("");
   const [query, setQuery] = useState("");
   const [assignees, setAssignees] = useState<Record<number, string>>({});
+  const [decisionDrafts, setDecisionDrafts] = useState<Record<number, CaseDecisionDraft>>({});
+  const [manualCase, setManualCase] = useState<ManualCaseDraft>({
+    source: "business", targetType: "review", targetId: "", categoryKey: "", evidence: "",
+  });
+  const [savingDecision, setSavingDecision] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -511,6 +528,58 @@ export function ModerationManagement() {
     }
   }
 
+  function updateDecision(item: ModerationCase, changes: Partial<CaseDecisionDraft>) {
+    setDecisionDrafts((current) => ({
+      ...current,
+      [item.id]: { ...(current[item.id] || { action: "retain", reason: "", publicExplanation: "" }), ...changes },
+    }));
+  }
+
+  async function recordCaseDecision(item: ModerationCase) {
+    const draft = decisionDrafts[item.id] || { action: "retain", reason: "", publicExplanation: "" };
+    if (["restrict", "remove", "restore"].includes(draft.action)
+        && !window.confirm(`Confirm ${draft.action} for ${item.target_type} ${item.target_id}?`)) return;
+    setSavingDecision(item.id); setError(""); setNotice("");
+    try {
+      const result = await responseJson<{ businessOwnerNotified: boolean; publicExplanationPublished: boolean }>(
+        await fetch(`/api/admin/moderation/cases/${item.id}/decision`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: draft.action,
+            reason: draft.reason,
+            publicExplanation: draft.publicExplanation,
+          }),
+        }),
+      );
+      setNotice(result.businessOwnerNotified
+        ? `Decision recorded. The business workspace was notified${result.publicExplanationPublished ? " and the public explanation is available." : "."}`
+        : `Decision recorded. No consumer notification was sent${result.publicExplanationPublished ? "; the public explanation is available." : "."}`);
+      await loadQueue();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to record the moderation decision.");
+    } finally { setSavingDecision(null); }
+  }
+
+  async function createManualCase(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setError(""); setNotice("");
+    try {
+      await responseJson(await fetch("/api/admin/moderation/cases", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...manualCase,
+          indicator: "manual",
+        }),
+      }));
+      setManualCase((current) => ({ ...current, targetId: "", evidence: "" }));
+      setNotice("Investigation case created.");
+      await loadQueue();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to create the investigation case.");
+    }
+  }
+
   return <section className="customer-module">
     <header className="business-page-heading">
       <div><p className="eyebrow">Trust & safety</p><h1>Moderation queue</h1>
@@ -539,25 +608,56 @@ export function ModerationManagement() {
         <option value="">All categories</option>{categories.map((item) => <option key={item.category_key} value={item.category_key}>{item.label}</option>)}
       </select>
     </div>
+    <form className="customer-note-form" onSubmit={(event) => void createManualCase(event)}>
+      <h2>Open a manual investigation</h2>
+      <div className="business-filters">
+        <label>Source<select value={manualCase.source} onChange={(event) => setManualCase({
+          ...manualCase,
+          source: event.target.value as ManualCaseDraft["source"],
+          targetType: event.target.value === "consumer" && manualCase.targetType !== "review" ? "review" : manualCase.targetType,
+        })}><option value="business">Business</option><option value="consumer">Consumer</option></select></label>
+        <label>Content type<select value={manualCase.targetType} onChange={(event) => setManualCase({ ...manualCase, targetType: event.target.value as ManualCaseDraft["targetType"] })}>
+          <option value="review">Review</option>
+          {manualCase.source === "business" && <><option value="response">Business response</option><option value="media">Review photo or video</option><option value="question">Question</option><option value="answer">Answer</option></>}
+        </select></label>
+        <label>Content ID<input required inputMode="numeric" pattern="[0-9]+" value={manualCase.targetId} onChange={(event) => setManualCase({ ...manualCase, targetId: event.target.value })} /></label>
+        <label>Category<select required value={manualCase.categoryKey} onChange={(event) => setManualCase({ ...manualCase, categoryKey: event.target.value })}>
+          <option value="">Choose category</option>{categories.map((item) => <option key={item.category_key} value={item.category_key}>{item.label}</option>)}
+        </select></label>
+      </div>
+      <label>Investigation evidence<textarea required minLength={5} maxLength={5000} value={manualCase.evidence} onChange={(event) => setManualCase({ ...manualCase, evidence: event.target.value })} /></label>
+      <button className="button-secondary" disabled={!manualCase.categoryKey}>Create case</button>
+    </form>
     {loading && <p className="business-loading" role="status">Loading moderation cases…</p>}
     {!loading && !cases.length && <div className="business-state"><ShieldAlert size={20} /> No moderation cases match these filters.</div>}
     <div className="review-case-list">{cases.map((item) => <article className="business-panel review-case" key={item.id}>
       <header><div><p className="eyebrow">Case {item.id} · {item.review_source} · {item.target_type}</p>
         <h2>{item.review_title || item.category}</h2><p>{item.reviewer} · {item.business_name || "Business unavailable"}</p></div>
         <div className="business-heading-actions"><Status value={item.status} /><Status value={item.priority} /></div></header>
-      <p>{item.review_body || "No review text is associated with this target."}</p>
+      <p>{item.review_body || "No content text is associated with this target."}</p>
       <dl className="customer-definition-list"><dt>Category</dt><dd>{item.category}</dd><dt>Indicator</dt><dd>{item.indicator}</dd>
         <dt>Reported reason</dt><dd>{item.report_details || item.evidence || "No supporting details submitted."}</dd></dl>
       <div className="business-heading-actions">
-        <Link className="button-secondary" href={`/admin/reviews/${item.review_source}/${item.target_id}`}>Review details</Link>
-        {item.target_type === "review" && <div className="review-assignment">
+        {item.target_type === "review" && <Link className="button-secondary" href={`/admin/reviews/${item.review_source}/${item.target_id}`}>Review details</Link>}
+        {item.status !== "completed" && <div className="review-assignment">
           <input value={assignees[item.id] ?? item.assigned_admin_user_id ?? ""} onChange={(event) => setAssignees({ ...assignees, [item.id]: event.target.value })} placeholder="Active admin user ID" aria-label={`Assign case ${item.id}`} />
           <button className="button-secondary" onClick={() => void saveAssignment(item)}>Save assignment</button>
         </div>}
       </div>
+      {item.status !== "completed" && <form className="customer-note-form" onSubmit={(event) => { event.preventDefault(); void recordCaseDecision(item); }}>
+        <h3>Record decision</h3>
+        <label>Action<select value={decisionDrafts[item.id]?.action || "retain"} onChange={(event) => updateDecision(item, { action: event.target.value })}>
+          <option value="retain">Retain content</option><option value="dismiss_report">Dismiss report</option>
+          <option value="restrict">Restrict content</option><option value="remove">Remove content</option>
+          <option value="restore">Restore content</option><option value="escalate">Escalate case</option>
+        </select></label>
+        <label>Internal decision reason<textarea required minLength={5} maxLength={5000} value={decisionDrafts[item.id]?.reason || ""} onChange={(event) => updateDecision(item, { reason: event.target.value })} /></label>
+        {["restrict", "remove"].includes(decisionDrafts[item.id]?.action || "") && <label>Public explanation<textarea required minLength={5} maxLength={2000} value={decisionDrafts[item.id]?.publicExplanation || ""} onChange={(event) => updateDecision(item, { publicExplanation: event.target.value })} /></label>}
+        <button className="button-secondary" disabled={savingDecision === item.id}>Record decision</button>
+      </form>}
     </article>)}</div>
     <Pagination page={page} pagination={pagination} onChange={setPage} />
-    <p className="customer-small-note">Assign using an active administrator&apos;s user ID. Customer notifications are not integrated; moderation outcomes are not represented as delivered.</p>
+    <p className="customer-small-note">Business workspace members receive an in-app notice when a business decision is recorded. Consumer reviews are not linked to customer accounts or contact channels, so proactive customer notifications are not available.</p>
   </section>;
 }
 

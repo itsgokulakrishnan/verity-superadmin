@@ -4,7 +4,7 @@ import type { Pool, PoolClient } from "pg";
 import { getPool } from "@/lib/admin/db";
 import {
   hasAdminPermission,
-  isAdminRole,
+  isActiveAdminMembership,
   type AdminPermission,
   type AdminRole,
 } from "@/lib/admin/permissions";
@@ -91,7 +91,7 @@ export async function getAdminIdentity(
     [user.id],
   );
   const row = membership.rows[0] as { role: string; status: string } | undefined;
-  if (!row || row.status !== "active" || !isAdminRole(row.role)) {
+  if (!isActiveAdminMembership(row)) {
     throw new AdminAccessError("This account does not have active admin access.", 403);
   }
 

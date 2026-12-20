@@ -5,6 +5,11 @@ import { hasAdminPermission } from "@/lib/admin/permissions";
 import { MODULES } from "@/lib/admin/navigation";
 import { BusinessManagement } from "@/components/admin/business-management";
 import { CustomerManagement } from "@/components/admin/customer-management";
+import { DisputeManagement } from "@/components/admin/dispute-management";
+import { CatalogManagement } from "@/components/admin/catalog-management";
+import { TrustSafetyManagement } from "@/components/admin/trust-safety-management";
+import { SubscriptionManagement } from "@/components/admin/subscription-management";
+import { FinanceManagement } from "@/components/admin/finance-management";
 import {
   ModerationAnalytics,
   ModerationManagement,
@@ -83,6 +88,75 @@ export default async function AdminModulePage({
     if (path[1] === "analytics") return <ModerationAnalytics />;
     if (path[1] === "policies") return <ModerationPolicyManagement />;
     return <ModerationManagement />;
+  }
+
+  if (path[0] === "disputes") {
+    return (
+      <DisputeManagement
+        currentAdminUserId={admin.id}
+        canReadDisputes={hasAdminPermission(admin.role, "disputes.read")}
+        canManageDisputes={hasAdminPermission(admin.role, "disputes.manage")}
+        canReadAppeals={hasAdminPermission(admin.role, "appeals.read")}
+        canReviewModerationAppeals={hasAdminPermission(admin.role, "appeals.moderation.review")}
+        canReviewVerificationAppeals={hasAdminPermission(admin.role, "appeals.business_verification.review")}
+        canReviewAccountAppeals={hasAdminPermission(admin.role, "appeals.business_account.review")}
+        canReadCustomerIssues={hasAdminPermission(admin.role, "customer_issues.read")}
+        canManageCustomerIssues={hasAdminPermission(admin.role, "customer_issues.manage")}
+      />
+    );
+  }
+
+  if (path[0] === "products" || path[0] === "categories") {
+    return (
+      <CatalogManagement
+        initialTab={path[0] === "categories" ? "categories" : "product"}
+        currentAdminUserId={admin.id}
+        canExport={hasAdminPermission(admin.role, "products.export")}
+        canManageListings={hasAdminPermission(admin.role, "products.listings.manage")}
+        canMerge={hasAdminPermission(admin.role, "products.merge")}
+        canManageBrands={hasAdminPermission(admin.role, "products.brands.manage")}
+        canManageCategories={hasAdminPermission(admin.role, "categories.manage")}
+        canReadReports={hasAdminPermission(admin.role, "catalog.reports.read")}
+        canManageReports={hasAdminPermission(admin.role, "catalog.reports.manage")}
+      />
+    );
+  }
+
+  if (path[0] === "trust") {
+    return (
+      <TrustSafetyManagement
+        canManageInvestigations={hasAdminPermission(admin.role, "trust.investigations.manage")}
+        canReadSensitive={hasAdminPermission(admin.role, "trust.sensitive.read")}
+        canManageRules={hasAdminPermission(admin.role, "trust.rules.manage")}
+        canReadVerification={hasAdminPermission(admin.role, "trust.verification.read")}
+        canReadTransparency={hasAdminPermission(admin.role, "trust.transparency.read")}
+        canManageTransparency={hasAdminPermission(admin.role, "trust.transparency.manage")}
+      />
+    );
+  }
+
+  if (path[0] === "subscriptions") {
+    return (
+      <SubscriptionManagement
+        canManage={hasAdminPermission(admin.role, "subscriptions.manage")}
+        canRequestAdjustments={hasAdminPermission(admin.role, "finance.adjustments.request")}
+        canApproveAdjustments={hasAdminPermission(admin.role, "finance.adjustments.approve")}
+      />
+    );
+  }
+
+  if (path[0] === "finance") {
+    return (
+      <FinanceManagement
+        canReadFinance={hasAdminPermission(admin.role, "finance.read")}
+        canManageProfiles={hasAdminPermission(admin.role, "finance.billing_details.manage")}
+        canManageTax={hasAdminPermission(admin.role, "finance.tax.manage")}
+        canManagePromotions={hasAdminPermission(admin.role, "finance.promotions.manage")}
+        canRequestAdjustments={hasAdminPermission(admin.role, "finance.adjustments.request")}
+        canApproveAdjustments={hasAdminPermission(admin.role, "finance.adjustments.approve")}
+        canExport={hasAdminPermission(admin.role, "finance.export")}
+      />
+    );
   }
 
   return (

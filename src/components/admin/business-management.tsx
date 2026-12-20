@@ -691,6 +691,7 @@ export function BusinessManagement({
             {canManageClaims && <button className="button-secondary" onClick={() => router.push("/admin/businesses?queue=claims")}>Claims</button>}
             {canManageVerification && <button className="button-secondary" onClick={() => router.push("/admin/businesses?queue=verification")}>Verification</button>}
             {canManageAccounts && <button className="button-secondary" onClick={() => router.push("/admin/businesses?queue=appeals")}>Account appeals</button>}
+            {queue === "appeals" && <Link className="button-primary" href="/admin/disputes">Open independent Appeals workflow</Link>}
           </div>
         </div>
         {error && <div className="business-state error-state" role="alert">{error}</div>}
@@ -716,7 +717,8 @@ export function BusinessManagement({
               {!item.evidenceStorageAvailable && queue === "verification" && <p className="business-warning">Evidence contents are not available in this system. Approval is disabled until secure evidence review is configured.</p>}
               {["claims", "verification"].includes(queue) && typeof item.company_slug === "string" &&
                 <Link className="button-secondary" href={`/admin/businesses/${encodeURIComponent(item.company_slug)}`}>Open business details and evidence</Link>}
-              <div className="business-queue-actions">
+              {queue === "appeals" && <p className="business-warning">Appeal decisions require an independent reviewer assignment. Use the central Appeals workflow; this legacy queue is read-only.</p>}
+              {queue !== "appeals" && <div className="business-queue-actions">
                 {["claims", "verification"].includes(queue)
                   ? <button className="button-secondary" onClick={() => void reviewQueueItem(item, "under_review")}>{item.assigned_admin_user_id ? "Reassign for review" : "Assign for review"}</button>
                   : status !== "under_review" && <button className="button-secondary" onClick={() => void reviewQueueItem(item, "under_review")}>Assign for review</button>}
@@ -733,7 +735,7 @@ export function BusinessManagement({
                     : <button className="button-primary" onClick={() => void reviewQueueItem(item, "approved")}>Approve and publish listing</button>
                 )}
                 {queue === "appeals" && status !== "approved" && status !== "rejected" && <button className="button-primary" onClick={() => void reviewQueueItem(item, "approved")}>Approve and restore account</button>}
-              </div>
+              </div>}
             </article>;
           })}
         </div>}

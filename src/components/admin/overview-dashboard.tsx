@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { DashboardMetric, OverviewData } from "@/lib/admin/overview";
+import { getPreviewOverview } from "@/lib/admin/preview-data";
 
 type Preset = 7 | 30 | 90;
 
@@ -70,11 +71,13 @@ function MetricCard({
   value,
   icon: Icon,
   href,
+  preview,
 }: {
   label: string;
   value: DashboardMetric;
   icon: typeof Building2;
   href: string;
+  preview: boolean;
 }) {
   const content = (
     <>
@@ -88,7 +91,7 @@ function MetricCard({
     </>
   );
   return (
-    <Link className="metric-card" href={href} title={value.note}>
+    <Link className="metric-card" href={preview ? "/preview" : href} title={value.note}>
       {content}
       <ArrowUpRight className="metric-open" size={15} aria-hidden="true" />
     </Link>
@@ -100,15 +103,17 @@ function PriorityItem({
   detail,
   count,
   href,
+  preview,
 }: {
   title: string;
   detail: string;
   count: DashboardMetric;
   href: string;
+  preview: boolean;
 }) {
   if (count.value === null || count.value === 0) return null;
   return (
-    <Link className="priority-item" href={href}>
+    <Link className="priority-item" href={preview ? "/preview" : href}>
       <span className="priority-count">{count.value.toLocaleString("en-IN")}</span>
       <span className="priority-copy">
         <strong>{title}</strong>
@@ -163,11 +168,13 @@ function TrendChart({ data }: { data: OverviewData["trend"] }) {
   );
 }
 
-export function OverviewDashboard() {
+export function OverviewDashboard({ preview = false }: { preview?: boolean }) {
   const [range, setRange] = useState(initialRange);
   const [preset, setPreset] = useState<Preset | "custom">(30);
-  const [data, setData] = useState<OverviewData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<OverviewData | null>(() =>
+    preview ? getPreviewOverview(initialRange()) : null,
+  );
+  const [loading, setLoading] = useState(!preview);
   const [error, setError] = useState("");
 
   const load = useCallback(async () => {
@@ -191,8 +198,13 @@ export function OverviewDashboard() {
   }, [range]);
 
   useEffect(() => {
+    if (preview) {
+      setData(getPreviewOverview(range));
+      setLoading(false);
+      return;
+    }
     void load();
-  }, [load]);
+  }, [load, preview, range]);
 
   const metrics = data?.metrics;
   const activityEmpty = data?.recentActivity.length === 0;
@@ -216,7 +228,11 @@ export function OverviewDashboard() {
         <div>
           <p className="eyebrow">Platform operations</p>
           <h1>Overview</h1>
-          <p className="page-description">A live view of registered activity and work requiring attention.</p>
+          <p className="page-description">
+            {preview
+              ? "Illustrative dashboard preview. No live platform records are connected."
+              : "A live view of registered activity and work requiring attention."}
+          </p>
         </div>
         <div className="date-filter" aria-label="Dashboard date range">
           <div className="preset-buttons" role="group" aria-label="Date range presets">
@@ -255,12 +271,18 @@ export function OverviewDashboard() {
               }}
             />
           </label>
-          <button type="button" className="icon-button refresh-button" aria-label="Refresh dashboard" onClick={() => void load()} disabled={loading}>
+          <button type="button" className="icon-button refresh-button" aria-label="Refresh dashboard" onClick={() => void load()} disabled={loading || preview}>
             <RefreshCw size={15} className={loading ? "spin" : ""} />
           </button>
         </div>
       </div>
 
+      {preview && (
+        <aside className="preview-data-banner" role="note">
+          <strong>Local preview — sample data only</strong>
+          <span>These figures are illustrative and are not live VERITY statistics.</span>
+        </aside>
+      )}
       {loading && !data && (
         <div className="loading-panel" role="status">
           <span className="loading-spinner" />
@@ -280,14 +302,18 @@ export function OverviewDashboard() {
           <section className="metrics-section" aria-label="Platform totals">
             <div className="section-heading">
               <h2>Platform totals</h2>
-              <span className="data-stamp">Updated {new Date(data.generatedAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}</span>
+              <span className="data-stamp">
+                {preview
+                  ? "Sample data"
+                  : `Updated ${new Date(data.generatedAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}`}
+              </span>
             </div>
             <div className="metrics-grid">
-              <MetricCard label="Registered businesses" value={metrics.businesses} icon={Building2} href="/admin/businesses" />
-              <MetricCard label="Active businesses" value={metrics.activeBusinesses} icon={CheckCircle2} href="/admin/businesses" />
-              <MetricCard label="Verified businesses" value={metrics.verifiedBusinesses} icon={ShieldCheck} href="/admin/verification" />
-              <MetricCard label="Customer records" value={metrics.customerRecords} icon={Users} href="/admin/customers" />
-              <MetricCard label="Published reviews" value={metrics.publishedReviews} icon={Star} href="/admin/reviews" />
+              <MetricCard label="Registered businesses" value={metrics.businesses} icon={Building2} href="/admin/businesses" preview={preview} />
+              <MetricCard label="Active businesses" value={metrics.activeBusinesses} icon={CheckCircle2} href="/admin/businesses" preview={preview} />
+              <MetricCard label="Verified businesses" value={metrics.verifiedBusinesses} icon={ShieldCheck} href="/admin/verification" preview={preview} />
+              <MetricCard label="Customer records" value={metrics.customerRecords} icon={Users} href="/admin/customers" preview={preview} />
+              <MetricCard label="Published reviews" value={metrics.publishedReviews} icon={Star} href="/admin/reviews" preview={preview} />
             </div>
           </section>
 
@@ -297,13 +323,13 @@ export function OverviewDashboard() {
               <span className="range-label">{data.range.from} – {data.range.to}</span>
             </div>
             <div className="metrics-grid secondary-metrics">
-              <MetricCard label="New reviews" value={metrics.newReviews} icon={Star} href="/admin/reviews" />
-              <MetricCard label="New business registrations" value={metrics.newRegistrations} icon={Building2} href="/admin/businesses" />
-              <MetricCard label="Pending moderation" value={metrics.pendingModeration} icon={ShieldAlert} href="/admin/moderation" />
-              <MetricCard label="Pending verification" value={metrics.pendingVerifications} icon={ClipboardCheck} href="/admin/verification" />
-              <MetricCard label="Open disputes & appeals" value={metrics.openDisputes} icon={MessageSquareText} href="/admin/disputes" />
-              <MetricCard label="Active subscriptions" value={metrics.activeSubscriptions} icon={CreditCard} href="/admin/subscriptions" />
-              <MetricCard label="Pending support tickets" value={metrics.pendingSupportTickets} icon={FileText} href="/admin/support" />
+              <MetricCard label="New reviews" value={metrics.newReviews} icon={Star} href="/admin/reviews" preview={preview} />
+              <MetricCard label="New business registrations" value={metrics.newRegistrations} icon={Building2} href="/admin/businesses" preview={preview} />
+              <MetricCard label="Pending moderation" value={metrics.pendingModeration} icon={ShieldAlert} href="/admin/moderation" preview={preview} />
+              <MetricCard label="Pending verification" value={metrics.pendingVerifications} icon={ClipboardCheck} href="/admin/verification" preview={preview} />
+              <MetricCard label="Open disputes & appeals" value={metrics.openDisputes} icon={MessageSquareText} href="/admin/disputes" preview={preview} />
+              <MetricCard label="Active subscriptions" value={metrics.activeSubscriptions} icon={CreditCard} href="/admin/subscriptions" preview={preview} />
+              <MetricCard label="Pending support tickets" value={metrics.pendingSupportTickets} icon={FileText} href="/admin/support" preview={preview} />
             </div>
           </section>
 
@@ -330,7 +356,7 @@ export function OverviewDashboard() {
               <p className="revenue-caption">
                 {data.revenue.note || "Shown by original transaction currency; no currency conversion applied."}
               </p>
-              <Link className="panel-link" href="/admin/finance">
+              <Link className="panel-link" href={preview ? "/preview" : "/admin/finance"}>
                 View finance records <ArrowUpRight size={15} />
               </Link>
             </article>
@@ -346,9 +372,9 @@ export function OverviewDashboard() {
                 <span className="priority-heading-icon"><AlertTriangle size={17} /></span>
               </div>
               <div className="priority-list">
-                <PriorityItem title="Moderation requests" detail="Reviews waiting for a moderation decision" count={metrics.pendingModeration} href="/admin/moderation" />
-                <PriorityItem title="Business verification" detail="Verification and ownership requests" count={metrics.pendingVerifications} href="/admin/verification" />
-                <PriorityItem title="Disputes and appeals" detail="Reports requiring review" count={metrics.openDisputes} href="/admin/disputes" />
+                <PriorityItem title="Moderation requests" detail="Reviews waiting for a moderation decision" count={metrics.pendingModeration} href="/admin/moderation" preview={preview} />
+                <PriorityItem title="Business verification" detail="Verification and ownership requests" count={metrics.pendingVerifications} href="/admin/verification" preview={preview} />
+                <PriorityItem title="Disputes and appeals" detail="Reports requiring review" count={metrics.openDisputes} href="/admin/disputes" preview={preview} />
                 {metrics.pendingSupportTickets.value === null && (
                   <div className="priority-unavailable">
                     <span className="priority-count unavailable-count">—</span>
@@ -366,7 +392,7 @@ export function OverviewDashboard() {
                   <h2>Recent platform activity</h2>
                   <p>Recorded business and admin audit events</p>
                 </div>
-                <Link className="panel-icon-link" href="/admin/audit" aria-label="View audit logs"><ArrowUpRight size={16} /></Link>
+                <Link className="panel-icon-link" href={preview ? "/preview" : "/admin/audit"} aria-label="View audit logs"><ArrowUpRight size={16} /></Link>
               </div>
               {activityEmpty ? (
                 <div className="activity-empty">
@@ -396,10 +422,10 @@ export function OverviewDashboard() {
               <h2 id="quick-links-title">Quick administrative shortcuts</h2>
             </div>
             <div className="quick-links">
-              <Link href="/admin/verification"><ClipboardCheck size={17} /> Review verifications <ArrowUpRight size={14} /></Link>
-              <Link href="/admin/moderation"><ShieldAlert size={17} /> Open moderation <ArrowUpRight size={14} /></Link>
-              <Link href="/admin/support"><MessageSquareText size={17} /> Support workspace <ArrowUpRight size={14} /></Link>
-              <Link href="/admin/audit"><FileText size={17} /> Admin audit trail <ArrowUpRight size={14} /></Link>
+              <Link href={preview ? "/preview" : "/admin/verification"}><ClipboardCheck size={17} /> Review verifications <ArrowUpRight size={14} /></Link>
+              <Link href={preview ? "/preview" : "/admin/moderation"}><ShieldAlert size={17} /> Open moderation <ArrowUpRight size={14} /></Link>
+              <Link href={preview ? "/preview" : "/admin/support"}><MessageSquareText size={17} /> Support workspace <ArrowUpRight size={14} /></Link>
+              <Link href={preview ? "/preview" : "/admin/audit"}><FileText size={17} /> Admin audit trail <ArrowUpRight size={14} /></Link>
             </div>
           </section>
 

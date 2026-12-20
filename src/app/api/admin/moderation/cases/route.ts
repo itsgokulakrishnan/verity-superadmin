@@ -37,8 +37,12 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         OR COALESCE(consumer_review.body, '') ILIKE $${values.length}
         OR COALESCE(business_review.title, '') ILIKE $${values.length}
         OR COALESCE(business_review.body, '') ILIKE $${values.length}
+        OR COALESCE(business_response.body, '') ILIKE $${values.length}
+        OR COALESCE(business_question.question, '') ILIKE $${values.length}
+        OR COALESCE(business_answer.body, '') ILIKE $${values.length}
         OR COALESCE(consumer_review.reviewer_name, '') ILIKE $${values.length}
         OR COALESCE(business_review.customer_name, '') ILIKE $${values.length}
+        OR COALESCE(business_question.customer_name, '') ILIKE $${values.length}
         OR report.details ILIKE $${values.length}
         OR moderation_case.target_id = $${values.length + 1}
       )`);
@@ -60,10 +64,32 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         ON moderation_case.review_source = 'business'
         AND moderation_case.target_type = 'review'
         AND business_review.id::text = moderation_case.target_id
+      LEFT JOIN public.review_responses business_response
+        ON moderation_case.review_source = 'business'
+        AND moderation_case.target_type = 'response'
+        AND business_response.id::text = moderation_case.target_id
+      LEFT JOIN public.review_media business_media
+        ON moderation_case.review_source = 'business'
+        AND moderation_case.target_type = 'media'
+        AND business_media.id::text = moderation_case.target_id
+      LEFT JOIN public.business_questions business_question
+        ON moderation_case.review_source = 'business'
+        AND moderation_case.target_type = 'question'
+        AND business_question.id::text = moderation_case.target_id
+      LEFT JOIN public.business_question_answers business_answer
+        ON moderation_case.review_source = 'business'
+        AND moderation_case.target_type = 'answer'
+        AND business_answer.id::text = moderation_case.target_id
       LEFT JOIN public.companies consumer_company
         ON consumer_company.slug = consumer_review.company_slug
       LEFT JOIN public.business_workspaces business
-        ON business.id = business_review.workspace_id`;
+        ON business.id = COALESCE(
+          business_review.workspace_id,
+          business_response.workspace_id,
+          business_media.workspace_id,
+          business_question.workspace_id,
+          business_answer.workspace_id
+        )`;
     const [count, records, stats, categories] = await Promise.all([
       pool.query<{ total: string }>(`SELECT count(*)::text AS total ${base} WHERE ${where}`, values),
       pool.query(
@@ -76,9 +102,14 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
                 report.details AS report_details, report.status AS report_status,
                 consumer_review.reviewer_name AS consumer_reviewer,
                 business_review.customer_name AS business_reviewer,
+                business_question.customer_name AS questioner,
                 COALESCE(consumer_company.name, business.name) AS business_name,
-                COALESCE(consumer_review.title, business_review.title) AS review_title,
-                COALESCE(consumer_review.body, business_review.body) AS review_body,
+                COALESCE(consumer_review.title, business_review.title,
+                         business_response.body, business_question.question,
+                         business_answer.body, business_media.media_type || ' media') AS review_title,
+                COALESCE(consumer_review.body, business_review.body,
+                         business_response.body, business_question.question,
+                         business_answer.body) AS review_body,
                 COALESCE(consumer_review.rating, business_review.rating) AS rating
          ${base} WHERE ${where}
          ORDER BY CASE moderation_case.priority
@@ -109,13 +140,13 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json({
       cases: records.rows.map((row) => ({
         ...row,
-        reviewer: row.consumer_reviewer ?? row.business_reviewer ?? "Unknown reviewer",
+        reviewer: row.consumer_reviewer ?? row.business_reviewer ?? row.questioner ?? "Unknown reviewer",
         source: row.review_source,
       })),
       categories: categories.rows,
       stats: stats.rows[0],
       pagination: { page, pageSize, total, pageCount: Math.ceil(total / pageSize) },
-      notifications: "Customer notification delivery is not integrated; no notifications were sent.",
+      notifications: "Business decisions appear in the existing workspace notification feed. Consumer customers have no linked account or contact channel for proactive notifications.",
     }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return jsonError(error, "Unable to load the moderation queue.");
@@ -127,6 +158,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const admin = await requireAdminPermission(request, "reviews.moderate");
     const payload = await request.json().catch(() => null);
     const source = payload?.source;
+    const targetType = ["review", "response", "media", "question", "answer"].includes(payload?.targetType)
+      ? payload.targetType
+      : "review";
     const targetId = typeof payload?.targetId === "string" && /^\d+$/.test(payload.targetId)
       ? payload.targetId
       : null;
@@ -134,24 +168,28 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const evidence = typeof payload?.evidence === "string" ? payload.evidence.trim() : "";
     const categoryKey = typeof payload?.categoryKey === "string" ? payload.categoryKey.trim() : "";
     const allowedIndicators = ["duplicate_content", "high_frequency", "rating_pattern", "evidence_reuse", "conflict_of_interest", "manual"];
-    if (!["consumer", "business"].includes(source) || !targetId
+    if (!["consumer", "business"].includes(source) || (targetType !== "review" && source !== "business") || !targetId
         || !allowedIndicators.includes(indicator) || evidence.length < 5 || evidence.length > 5000
         || !categoryKey) {
-      return NextResponse.json({ error: "Select a review, indicator and category, and provide evidence (5–5,000 characters)." }, { status: 400 });
+      return NextResponse.json({ error: "Select a valid content target, indicator and category, and provide evidence (5–5,000 characters)." }, { status: 400 });
     }
     const pool = getPool();
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
-      const review = await client.query(
-        source === "consumer"
-          ? "SELECT id FROM public.reviews WHERE id = $1 FOR UPDATE"
-          : "SELECT id FROM public.business_reviews WHERE id = $1 FOR UPDATE",
-        [targetId],
-      );
-      if (!review.rowCount) {
+      const targetQueries: Record<string, string> = source === "consumer"
+        ? { review: "SELECT id FROM public.reviews WHERE id = $1 FOR UPDATE" }
+        : {
+          review: "SELECT id FROM public.business_reviews WHERE id = $1 FOR UPDATE",
+          response: "SELECT id FROM public.review_responses WHERE id = $1 FOR UPDATE",
+          media: "SELECT id FROM public.review_media WHERE id = $1 FOR UPDATE",
+          question: "SELECT id FROM public.business_questions WHERE id = $1 FOR UPDATE",
+          answer: "SELECT id FROM public.business_question_answers WHERE id = $1 FOR UPDATE",
+        };
+      const target = await client.query(targetQueries[targetType], [targetId]);
+      if (!target.rowCount) {
         await client.query("ROLLBACK");
-        return NextResponse.json({ error: "Review not found." }, { status: 404 });
+        return NextResponse.json({ error: "Content target not found." }, { status: 404 });
       }
       const category = await client.query(
         `SELECT 1 FROM public.platform_admin_moderation_categories
@@ -164,25 +202,26 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       }
       const existing = await client.query(
         `SELECT id FROM public.platform_admin_moderation_cases
-         WHERE review_source = $1 AND target_type = 'review' AND target_id = $2
+         WHERE review_source = $1 AND target_type = $2 AND target_id = $3
            AND status <> 'completed' LIMIT 1`,
-        [source, targetId],
+        [source, targetType, targetId],
       );
       if (existing.rowCount) {
         await client.query("ROLLBACK");
-        return NextResponse.json({ error: "An active moderation case already exists for this review." }, { status: 409 });
+        return NextResponse.json({ error: "An active moderation case already exists for this content." }, { status: 409 });
       }
       const created = await client.query(
         `INSERT INTO public.platform_admin_moderation_cases
            (review_source, target_type, target_id, category_key, indicator, evidence)
-         VALUES ($1, 'review', $2, $3, $4, $5)
+         VALUES ($1, $2, $3, $4, $5, $6)
          RETURNING id, review_source, target_type, target_id, category_key, indicator, evidence, status, priority, created_at`,
-        [source, targetId, categoryKey, indicator, evidence],
+        [source, targetType, targetId, categoryKey, indicator, evidence],
       );
       await recordAdminAction(admin, "moderation.case.opened", "moderation_case", {
         caseId: created.rows[0].id,
         source,
-        reviewId: targetId,
+        targetType,
+        targetId,
         indicator,
       }, client);
       await client.query("COMMIT");

@@ -1,4 +1,8 @@
 import { Pool } from "pg";
+import {
+  assertDevelopmentDatabaseBranch,
+  getDevelopmentDatabaseConnections,
+} from "./development-database-target.mjs";
 
 const [email, role] = process.argv.slice(2);
 const allowedRoles = new Set([
@@ -9,21 +13,22 @@ const allowedRoles = new Set([
   "finance_manager",
   "analyst",
 ]);
-const connectionString =
-  process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL;
-
 if (!email || !role || !allowedRoles.has(role)) {
   throw new Error(
     "Usage: npm run admin:grant -- <existing-account-email> <super_admin|moderator|support_agent|verification_officer|finance_manager|analyst>",
   );
 }
-if (!connectionString) {
-  throw new Error("Set DATABASE_URL_UNPOOLED or DATABASE_URL before granting access.");
-}
 
-const pool = new Pool({ connectionString, max: 1 });
+const { directConnectionString } = getDevelopmentDatabaseConnections();
+const pool = new Pool({
+  connectionString: directConnectionString,
+  application_name: "verity-admin-grant",
+  connectionTimeoutMillis: 5000,
+  max: 1,
+});
 
 try {
+  await assertDevelopmentDatabaseBranch(pool);
   const result = await pool.query(
     `INSERT INTO platform_admin_memberships (user_id, role, assigned_by)
      SELECT id, $2, 'cli'

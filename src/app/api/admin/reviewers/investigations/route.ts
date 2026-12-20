@@ -52,6 +52,12 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       reviewId,
       indicator,
     }, client);
+    await client.query(
+      `INSERT INTO platform_admin_trust_investigation_events
+         (reviewer_investigation_id, actor_user_id, event_type, note, changes)
+       VALUES ($1, $2, 'created', $3, $4::jsonb)`,
+      [saved.rows[0].id, admin.id, evidence, JSON.stringify({ reviewSource, reviewId, indicator })],
+    );
     await client.query("COMMIT");
     return NextResponse.json({ investigationId: saved.rows[0].id }, { status: 201 });
   } catch (error) {
@@ -83,6 +89,15 @@ export async function PATCH(request: NextRequest): Promise<NextResponse> {
     }
     client = await getPool().connect();
     await client.query("BEGIN");
+    const current = await client.query<{ status: string }>(
+      `SELECT status FROM platform_admin_reviewer_investigations
+       WHERE id = $1 FOR UPDATE`,
+      [id],
+    );
+    if (!current.rowCount || current.rows[0].status === "closed") {
+      await client.query("ROLLBACK");
+      return NextResponse.json({ error: "Investigation was not found or is already closed." }, { status: 404 });
+    }
     const updated = await client.query(
       `UPDATE platform_admin_reviewer_investigations
        SET status = $2, resolution = $3, updated_by = $4, updated_at = now()
@@ -93,6 +108,20 @@ export async function PATCH(request: NextRequest): Promise<NextResponse> {
     if (!updated.rowCount) {
       await client.query("ROLLBACK");
       return NextResponse.json({ error: "Investigation was not found or is already closed." }, { status: 404 });
+    }
+    await client.query(
+      `INSERT INTO platform_admin_trust_investigation_events
+         (reviewer_investigation_id, actor_user_id, event_type, note, changes)
+       VALUES ($1, $2, 'status_changed', $3, $4::jsonb)`,
+      [id, admin.id, resolution, JSON.stringify({ from: current.rows[0].status, to: status })],
+    );
+    if (status === "closed") {
+      await client.query(
+        `UPDATE platform_admin_trust_signal_reviews
+         SET status = 'resolved', review_reason = $2, reviewed_by = $3, reviewed_at = now()
+         WHERE reviewer_investigation_id = $1 AND status = 'investigating'`,
+        [id, resolution, admin.id],
+      );
     }
     await recordAdminAction(admin, `reviewer.investigation.${status}`, "review_investigation", {
       investigationId: id,

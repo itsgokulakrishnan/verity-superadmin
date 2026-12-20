@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   hasAdminPermission,
+  isActiveAdminMembership,
   isAdminRole,
 } from "../src/lib/admin/permissions";
 import {
@@ -37,6 +38,14 @@ test("admin role validation accepts only provisioned roles", () => {
   assert.equal(isAdminRole(""), false);
 });
 
+test("only active administrative memberships authorize accounts", () => {
+  assert.equal(isActiveAdminMembership({ role: "super_admin", status: "active" }), true);
+  assert.equal(isActiveAdminMembership(undefined), false);
+  assert.equal(isActiveAdminMembership({ role: "customer", status: "active" }), false);
+  assert.equal(isActiveAdminMembership({ role: "business_owner", status: "active" }), false);
+  assert.equal(isActiveAdminMembership({ role: "super_admin", status: "suspended" }), false);
+});
+
 test("role permissions prevent cross-domain access", () => {
   assert.equal(hasAdminPermission("super_admin", "admins.manage"), true);
   assert.equal(hasAdminPermission("moderator", "moderation.read"), true);
@@ -64,6 +73,22 @@ test("role permissions prevent cross-domain access", () => {
   assert.equal(hasAdminPermission("analyst", "analytics.read"), true);
   assert.equal(hasAdminPermission("analyst", "admins.manage"), false);
   assert.equal(hasAdminPermission("analyst", "businesses.export"), true);
+  assert.equal(hasAdminPermission("super_admin", "trust.rules.manage"), true);
+  assert.equal(hasAdminPermission("moderator", "trust.investigations.manage"), true);
+  assert.equal(hasAdminPermission("moderator", "trust.rules.manage"), false);
+  assert.equal(hasAdminPermission("analyst", "trust.transparency.read"), true);
+  assert.equal(hasAdminPermission("analyst", "trust.sensitive.read"), false);
+  assert.equal(hasAdminPermission("finance_manager", "subscriptions.manage"), true);
+  assert.equal(hasAdminPermission("finance_manager", "finance.adjustments.approve"), true);
+  assert.equal(hasAdminPermission("finance_manager", "finance.promotions.manage"), true);
+  assert.equal(hasAdminPermission("finance_manager", "finance.tax.manage"), true);
+  assert.equal(hasAdminPermission("analyst", "finance.analytics.read"), true);
+  assert.equal(hasAdminPermission("analyst", "finance.read"), false);
+  assert.equal(hasAdminPermission("analyst", "finance.export"), false);
+  assert.equal(hasAdminPermission("moderator", "subscriptions.manage"), false);
+  assert.equal(hasAdminPermission("support_agent", "finance.billing_details.read"), false);
+  assert.equal(hasAdminPermission("verification_officer", "trust.verification.read"), true);
+  assert.equal(hasAdminPermission("support_agent", "trust.read"), false);
   assert.equal(hasAdminPermission("analyst", "businesses.account.manage"), false);
   assert.equal(hasAdminPermission("moderator", "businesses.account.manage"), false);
   assert.equal(hasAdminPermission("support_agent", "businesses.listings.review"), true);
@@ -81,6 +106,31 @@ test("role permissions prevent cross-domain access", () => {
   assert.equal(hasAdminPermission("support_agent", "businesses.contacts.read"), true);
   assert.equal(hasAdminPermission("analyst", "businesses.contacts.read"), false);
   assert.equal(hasAdminPermission("verification_officer", "businesses.export"), false);
+  assert.equal(hasAdminPermission("moderator", "cases.read"), true);
+  assert.equal(hasAdminPermission("support_agent", "cases.read"), true);
+  assert.equal(hasAdminPermission("support_agent", "disputes.read"), false);
+  assert.equal(hasAdminPermission("moderator", "disputes.manage"), true);
+  assert.equal(hasAdminPermission("moderator", "appeals.moderation.review"), true);
+  assert.equal(hasAdminPermission("moderator", "appeals.business_account.review"), false);
+  assert.equal(hasAdminPermission("verification_officer", "appeals.business_verification.review"), true);
+  assert.equal(hasAdminPermission("verification_officer", "appeals.moderation.review"), false);
+  assert.equal(hasAdminPermission("support_agent", "customer_issues.read"), true);
+  assert.equal(hasAdminPermission("support_agent", "customer_issues.manage"), true);
+  assert.equal(hasAdminPermission("super_admin", "appeals.business_account.review"), true);
+  assert.equal(hasAdminPermission("analyst", "customer_issues.read"), false);
+});
+
+test("catalogue permissions separate read, listing moderation, and taxonomy management", () => {
+  assert.equal(hasAdminPermission("super_admin", "products.merge"), true);
+  assert.equal(hasAdminPermission("moderator", "products.read"), true);
+  assert.equal(hasAdminPermission("moderator", "products.listings.manage"), true);
+  assert.equal(hasAdminPermission("moderator", "products.merge"), false);
+  assert.equal(hasAdminPermission("moderator", "categories.manage"), false);
+  assert.equal(hasAdminPermission("analyst", "products.read"), true);
+  assert.equal(hasAdminPermission("analyst", "products.listings.manage"), false);
+  assert.equal(hasAdminPermission("analyst", "products.export"), true);
+  assert.equal(hasAdminPermission("support_agent", "products.read"), false);
+  assert.equal(hasAdminPermission("finance_manager", "categories.read"), false);
 });
 
 test("customer identifiers are workspace-scoped and personal data masks safely", () => {

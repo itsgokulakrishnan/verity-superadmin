@@ -52,33 +52,32 @@ export async function POST(request: NextRequest, { params }: RouteContext): Prom
       await client.query("ROLLBACK");
       return NextResponse.json({ error: "Moderation case not found." }, { status: 404 });
     }
-    if (moderationCase.target_type !== "review") {
-      await client.query("ROLLBACK");
-      return NextResponse.json({
-        error: "This target type does not yet support synchronized moderation actions. No changes were made.",
-      }, { status: 501 });
-    }
     if (moderationCase.status === "completed") {
       await client.query("ROLLBACK");
       return NextResponse.json({ error: "This case is already completed." }, { status: 409 });
     }
 
-    let previousStatus: string;
-    if (moderationCase.review_source === "consumer") {
-      const current = await client.query(
-        "SELECT moderation_status FROM public.reviews WHERE id = $1 FOR UPDATE",
-        [moderationCase.target_id],
-      );
-      if (!current.rowCount) throw new Error("The consumer review for this case no longer exists.");
-      previousStatus = current.rows[0].moderation_status;
-    } else {
-      const current = await client.query(
-        "SELECT moderation_status FROM public.business_reviews WHERE id = $1 FOR UPDATE",
-        [moderationCase.target_id],
-      );
-      if (!current.rowCount) throw new Error("The business review for this case no longer exists.");
-      previousStatus = current.rows[0].moderation_status;
+    const targetConfig: Record<string, { table: string; status: string }> = {
+      review: {
+        table: moderationCase.review_source === "consumer" ? "reviews" : "business_reviews",
+        status: moderationCase.review_source === "consumer" ? "moderation_status" : "status",
+      },
+      response: { table: "review_responses", status: "status" },
+      media: { table: "review_media", status: "visibility" },
+      question: { table: "business_questions", status: "status" },
+      answer: { table: "business_question_answers", status: "status" },
+    };
+    const target = targetConfig[moderationCase.target_type];
+    if (!target || (moderationCase.review_source === "consumer" && moderationCase.target_type !== "review")) {
+      throw new Error("The moderation target type is not supported.");
     }
+    const current = await client.query(
+      `SELECT moderation_status, ${target.status} AS source_status
+       FROM public.${target.table} WHERE id = $1 FOR UPDATE`,
+      [moderationCase.target_id],
+    );
+    if (!current.rowCount) throw new Error("The content target for this case no longer exists.");
+    const previousStatus: string = current.rows[0].moderation_status;
 
     let nextStatus = previousStatus;
     if (action === "restrict") nextStatus = "restricted";
@@ -116,14 +115,37 @@ export async function POST(request: NextRequest, { params }: RouteContext): Prom
            )`,
         );
       }
-    } else {
+    } else if (moderationCase.target_type === "review") {
       const businessStatus = nextStatus === "published" ? "published"
         : nextStatus === "pending" ? "pending" : "hidden";
       await client.query(
         `UPDATE public.business_reviews
-         SET moderation_status = $2, status = $3, updated_at = now()
+         SET moderation_status = $2,
+             moderation_original_status = CASE
+               WHEN $2 IN ('restricted', 'removed') AND moderation_original_status IS NULL THEN status
+               WHEN $2 = 'published' THEN NULL ELSE moderation_original_status END,
+             status = CASE WHEN $2 = 'published'
+               THEN COALESCE(moderation_original_status, $3) ELSE $3 END,
+             updated_at = now()
          WHERE id = $1`,
         [moderationCase.target_id, nextStatus, businessStatus],
+      );
+    } else {
+      const sourceStatus = current.rows[0].source_status as string;
+      const hiddenStatus = moderationCase.target_type === "media" ? "private"
+        : moderationCase.target_type === "answer" || moderationCase.target_type === "response" ? "archived"
+          : "hidden";
+      await client.query(
+        `UPDATE public.${target.table}
+         SET moderation_status = $2,
+             moderation_original_status = CASE
+               WHEN $2 IN ('restricted', 'removed') AND moderation_original_status IS NULL THEN $3
+               WHEN $2 = 'published' THEN NULL ELSE moderation_original_status END,
+             ${target.status} = CASE WHEN $2 = 'published'
+               THEN COALESCE(moderation_original_status, $3) ELSE $4 END,
+             updated_at = now()
+         WHERE id = $1`,
+        [moderationCase.target_id, nextStatus, sourceStatus, hiddenStatus],
       );
     }
 
@@ -136,10 +158,10 @@ export async function POST(request: NextRequest, { params }: RouteContext): Prom
       `INSERT INTO public.platform_admin_moderation_decisions
          (case_id, review_source, target_type, target_id, action, previous_status,
           new_status, reason, public_explanation, policy_version_id, actor_user_id)
-       VALUES ($1, $2, 'review', $3, $4, $5, $6, $7, $8, $9, $10)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
        RETURNING id, action, previous_status, new_status, created_at`,
       [
-        id, moderationCase.review_source, moderationCase.target_id, action,
+        id, moderationCase.review_source, moderationCase.target_type, moderationCase.target_id, action,
         previousStatus, nextStatus, reason, explanation, policy.rows[0].id, admin.id,
       ],
     );
@@ -198,11 +220,31 @@ export async function POST(request: NextRequest, { params }: RouteContext): Prom
        WHERE id = $1`,
       [id, caseStatus],
     );
+    let businessOwnerNotified = false;
+    if (moderationCase.review_source === "business") {
+      const workspace = await client.query(
+        `SELECT workspace_id FROM public.${target.table} WHERE id = $1`,
+        [moderationCase.target_id],
+      );
+      if (workspace.rows[0]?.workspace_id) {
+        await client.query(
+          `INSERT INTO public.workspace_notifications
+             (workspace_id, category, title, body, href)
+           VALUES ($1, 'moderation', 'Moderation review updated', $2, '/reviews')`,
+          [
+            workspace.rows[0].workspace_id,
+            `A moderation review for your ${moderationCase.target_type} is complete. ${["restrict", "remove"].includes(action) ? explanation : "Review the affected content in your business dashboard."}`,
+          ],
+        );
+        businessOwnerNotified = true;
+      }
+    }
     await recordAdminAction(admin, `moderation.decision.${action}`, "moderation_case", {
       caseId: Number(id),
       decisionId: decision.rows[0].id,
       source: moderationCase.review_source,
-      reviewId: moderationCase.target_id,
+      targetType: moderationCase.target_type,
+      targetId: moderationCase.target_id,
       previousStatus,
       newStatus: nextStatus,
       policyVersion: policy.rows[0].version,
@@ -213,9 +255,10 @@ export async function POST(request: NextRequest, { params }: RouteContext): Prom
       caseStatus,
       policyVersion: policy.rows[0].version,
       customerNotified: false,
-      notificationNote: "Customer notification delivery is not integrated; no notification was sent.",
-      publicExplanationPublished: false,
-      publicationNote: "Public explanation publication is not integrated; the explanation is stored for authorized review only.",
+      businessOwnerNotified,
+      notificationNote: "Consumer customers cannot receive proactive notifications because review records are not linked to consumer accounts or contact channels.",
+      publicExplanationPublished: ["restrict", "remove"].includes(action) && explanation.length > 0,
+      publicationNote: "Public explanations for restricted or removed content are available on the affected public business or consumer profile.",
     }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     if (client) await client.query("ROLLBACK");

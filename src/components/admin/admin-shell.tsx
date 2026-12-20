@@ -70,9 +70,10 @@ interface AdminShellProps {
   admin: AdminIdentity;
   permissions: readonly AdminPermission[];
   children: ReactNode;
+  preview?: boolean;
 }
 
-export function AdminShell({ admin, permissions, children }: AdminShellProps) {
+export function AdminShell({ admin, permissions, children, preview = false }: AdminShellProps) {
   const pathname = usePathname();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -116,7 +117,7 @@ export function AdminShell({ admin, permissions, children }: AdminShellProps) {
   }, [permissionSet]);
 
   const activeLabel =
-    pathname === "/admin"
+    pathname === "/admin" || preview
       ? "Overview"
       : MODULES.find((item) => pathname.startsWith(item.href))?.label || "Admin";
 
@@ -148,7 +149,7 @@ export function AdminShell({ admin, permissions, children }: AdminShellProps) {
       )}
       <aside className="sidebar" aria-label="Admin navigation">
         <div className="sidebar-brand">
-          <Link className="brand-link" href="/admin" aria-label="VERITY Super Admin home">
+          <Link className="brand-link" href={preview ? "/preview" : "/admin"} aria-label="VERITY Super Admin home">
             <span className="brand-mark" aria-hidden="true">
               <ShieldCheck size={18} strokeWidth={2.2} />
             </span>
@@ -172,14 +173,15 @@ export function AdminShell({ admin, permissions, children }: AdminShellProps) {
               <p className="nav-group-title">{group.label}</p>
               {group.items.map((item) => {
                 const Icon = iconByHref[item.href] || Grid2X2;
-                const active =
-                  item.href === "/admin"
+                const active = preview
+                  ? item.href === "/admin"
+                  : item.href === "/admin"
                     ? pathname === "/admin"
                     : pathname === item.href || pathname.startsWith(`${item.href}/`);
                 return (
                   <Link
                     className={`nav-link${active ? " active" : ""}`}
-                    href={item.href}
+                    href={preview ? "/preview" : item.href}
                     key={item.href}
                     aria-current={active ? "page" : undefined}
                     title={collapsed ? item.label : undefined}
@@ -195,7 +197,7 @@ export function AdminShell({ admin, permissions, children }: AdminShellProps) {
         </nav>
         <div className="sidebar-footer">
           <span className="environment-dot" aria-hidden="true" />
-          <span className="environment-label">Protected workspace</span>
+          <span className="environment-label">{preview ? "Local preview" : "Protected workspace"}</span>
         </div>
       </aside>
 
@@ -227,69 +229,78 @@ export function AdminShell({ admin, permissions, children }: AdminShellProps) {
             </div>
           </div>
           <div className="topbar-actions">
-            <GlobalSearch />
-            <div className="popover-anchor">
-              <button
-                type="button"
-                className={`icon-button topbar-notification${notificationsOpen ? " selected" : ""}`}
-                aria-label="Notifications"
-                aria-expanded={notificationsOpen}
-                onClick={() => {
-                  setNotificationsOpen((open) => !open);
-                  setAccountOpen(false);
-                }}
-              >
-                <Bell size={18} />
-              </button>
-              {notificationsOpen && (
-                <section className="popover notification-popover" aria-label="Notifications">
-                  <div className="popover-heading">
-                    <strong>Notifications</strong>
-                    <span className="popover-muted">Admin</span>
-                  </div>
-                  <div className="popover-empty">
-                    <Bell size={20} aria-hidden="true" />
-                    <strong>No admin notifications</strong>
-                    <span>
-                      Notification delivery is not configured in this foundation phase.
-                    </span>
-                  </div>
-                </section>
-              )}
-            </div>
-            <div className="popover-anchor">
-              <button
-                type="button"
-                className="account-trigger"
-                aria-expanded={accountOpen}
-                onClick={() => {
-                  setAccountOpen((open) => !open);
-                  setNotificationsOpen(false);
-                }}
-              >
-                <span className="avatar" aria-hidden="true">
-                  {(admin.name || admin.email).slice(0, 1).toUpperCase()}
-                </span>
-                <span className="account-copy">
-                  <strong>{admin.name || admin.email}</strong>
-                  <small>{roleLabels[admin.role]}</small>
-                </span>
-                <ChevronDown size={15} aria-hidden="true" />
-              </button>
-              {accountOpen && (
-                <div className="popover account-popover">
-                  <div className="account-menu-identity">
-                    <strong>{admin.name || "Admin account"}</strong>
-                    <span>{admin.email}</span>
-                    <small>{roleLabels[admin.role]}</small>
-                  </div>
-                  {accountError && <p className="account-menu-error" role="alert">{accountError}</p>}
-                  <button type="button" className="account-menu-action" onClick={() => void signOut()}>
-                    Sign out
+            {preview ? (
+              <>
+                <span className="preview-mode-chip">PREVIEW · READ ONLY</span>
+                <span className="preview-topbar-user">Local preview</span>
+              </>
+            ) : (
+              <>
+                <GlobalSearch />
+                <div className="popover-anchor">
+                  <button
+                    type="button"
+                    className={`icon-button topbar-notification${notificationsOpen ? " selected" : ""}`}
+                    aria-label="Notifications"
+                    aria-expanded={notificationsOpen}
+                    onClick={() => {
+                      setNotificationsOpen((open) => !open);
+                      setAccountOpen(false);
+                    }}
+                  >
+                    <Bell size={18} />
                   </button>
+                  {notificationsOpen && (
+                    <section className="popover notification-popover" aria-label="Notifications">
+                      <div className="popover-heading">
+                        <strong>Notifications</strong>
+                        <span className="popover-muted">Admin</span>
+                      </div>
+                      <div className="popover-empty">
+                        <Bell size={20} aria-hidden="true" />
+                        <strong>No admin notifications</strong>
+                        <span>
+                          Notification delivery is not configured in this foundation phase.
+                        </span>
+                      </div>
+                    </section>
+                  )}
                 </div>
-              )}
-            </div>
+                <div className="popover-anchor">
+                  <button
+                    type="button"
+                    className="account-trigger"
+                    aria-expanded={accountOpen}
+                    onClick={() => {
+                      setAccountOpen((open) => !open);
+                      setNotificationsOpen(false);
+                    }}
+                  >
+                    <span className="avatar" aria-hidden="true">
+                      {(admin.name || admin.email).slice(0, 1).toUpperCase()}
+                    </span>
+                    <span className="account-copy">
+                      <strong>{admin.name || admin.email}</strong>
+                      <small>{roleLabels[admin.role]}</small>
+                    </span>
+                    <ChevronDown size={15} aria-hidden="true" />
+                  </button>
+                  {accountOpen && (
+                    <div className="popover account-popover">
+                      <div className="account-menu-identity">
+                        <strong>{admin.name || "Admin account"}</strong>
+                        <span>{admin.email}</span>
+                        <small>{roleLabels[admin.role]}</small>
+                      </div>
+                      {accountError && <p className="account-menu-error" role="alert">{accountError}</p>}
+                      <button type="button" className="account-menu-action" onClick={() => void signOut()}>
+                        Sign out
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
           </div>
         </header>
         <main className="main-content">{children}</main>
