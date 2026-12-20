@@ -81,17 +81,19 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     if (hasAdminPermission(admin.role, "customers.read") && tables.has("business_customers")) {
       jobs.push(
         getPool()
-          .query<{ id: string; name: string | null }>(
-            `SELECT id::text, name FROM public.business_customers
-             WHERE name ILIKE $1 ORDER BY name LIMIT 5`,
+          .query<{ id: string; workspace_id: string; name: string | null }>(
+            `SELECT customer.id::text, customer.workspace_id::text, customer.name
+             FROM public.business_customers customer
+             JOIN public.business_workspaces workspace ON workspace.id = customer.workspace_id
+             WHERE customer.name ILIKE $1 ORDER BY customer.name LIMIT 5`,
             [pattern],
           )
           .then((result) =>
             result.rows.map((row) => ({
-              id: row.id,
+              id: `${row.workspace_id}:${row.id}`,
               label: row.name || `Customer record #${row.id}`,
               type: "Customer record",
-              href: `/admin/customers/${encodeURIComponent(row.id)}`,
+              href: `/admin/customers/${encodeURIComponent(`${row.workspace_id}:${row.id}`)}`,
             })),
           ),
       );

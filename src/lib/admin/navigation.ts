@@ -12,6 +12,7 @@ export const MODULES: readonly AdminModule[] = [
   { label: "Customers", href: "/admin/customers", permission: "customers.read", group: "Platform" },
   { label: "Reviews", href: "/admin/reviews", permission: "reviews.read", group: "Platform" },
   { label: "Moderation", href: "/admin/moderation", permission: "moderation.read", group: "Trust & Safety" },
+  { label: "Moderation Analytics", href: "/admin/moderation/analytics", permission: "moderation.analytics.read", group: "Trust & Safety" },
   { label: "Verification", href: "/admin/verification", permission: "verification.read", group: "Trust & Safety" },
   { label: "Disputes & Appeals", href: "/admin/disputes", permission: "disputes.read", group: "Trust & Safety" },
   { label: "Products & Services", href: "/admin/products", permission: "products.read", group: "Platform" },

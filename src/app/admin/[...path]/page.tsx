@@ -4,6 +4,13 @@ import { AdminAccessError, getAdminIdentity } from "@/lib/admin/auth";
 import { hasAdminPermission } from "@/lib/admin/permissions";
 import { MODULES } from "@/lib/admin/navigation";
 import { BusinessManagement } from "@/components/admin/business-management";
+import { CustomerManagement } from "@/components/admin/customer-management";
+import {
+  ModerationAnalytics,
+  ModerationManagement,
+  ModerationPolicyManagement,
+  ReviewManagement,
+} from "@/components/admin/review-management";
 
 export const dynamic = "force-dynamic";
 
@@ -13,7 +20,8 @@ export default async function AdminModulePage({
   params: Promise<{ path: string[] }>;
 }) {
   const { path } = await params;
-  const adminModule = MODULES.find((item) => item.href === `/admin/${path[0]}`);
+  const adminModule = MODULES.find((item) => item.href === `/admin/${path.join("/")}`)
+    ?? MODULES.find((item) => item.href === `/admin/${path[0]}`);
   if (!adminModule) notFound();
 
   const requestHeaders = await headers();
@@ -48,6 +56,33 @@ export default async function AdminModulePage({
         canManageCategories={hasAdminPermission(admin.role, "businesses.categories.manage")}
       />
     );
+  }
+
+  if (path[0] === "customers") {
+    return (
+      <CustomerManagement
+        keyId={path[1]}
+        canExport={hasAdminPermission(admin.role, "customers.export")}
+        canManageNotes={hasAdminPermission(admin.role, "customers.notes.manage")}
+        canManagePrivacy={hasAdminPermission(admin.role, "customers.privacy.manage")}
+        canInvestigate={hasAdminPermission(admin.role, "reviewers.investigate")}
+      />
+    );
+  }
+
+  if (path[0] === "reviews") {
+    return (
+      <ReviewManagement
+        reviewRef={path[1] && path[2] ? { source: path[1], id: path[2] } : undefined}
+        canExport={hasAdminPermission(admin.role, "reviews.export")}
+      />
+    );
+  }
+
+  if (path[0] === "moderation") {
+    if (path[1] === "analytics") return <ModerationAnalytics />;
+    if (path[1] === "policies") return <ModerationPolicyManagement />;
+    return <ModerationManagement />;
   }
 
   return (

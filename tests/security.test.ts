@@ -13,6 +13,13 @@ import {
   normalizeBusinessDomain,
   validCalendarDate,
 } from "../src/lib/admin/business-domain";
+import {
+  customerKeyParts,
+  customerDateFilter,
+  maskEmail,
+  maskPhone,
+  parseCustomerPage,
+} from "../src/lib/admin/customer-directory";
 
 test("admin role validation accepts only provisioned roles", () => {
   for (const role of [
@@ -33,8 +40,22 @@ test("admin role validation accepts only provisioned roles", () => {
 test("role permissions prevent cross-domain access", () => {
   assert.equal(hasAdminPermission("super_admin", "admins.manage"), true);
   assert.equal(hasAdminPermission("moderator", "moderation.read"), true);
+  assert.equal(hasAdminPermission("moderator", "reviews.moderate"), true);
+  assert.equal(hasAdminPermission("moderator", "moderation.notes.manage"), true);
+  assert.equal(hasAdminPermission("moderator", "moderation.policy.manage"), false);
+  assert.equal(hasAdminPermission("analyst", "reviews.export"), true);
+  assert.equal(hasAdminPermission("analyst", "reviews.moderate"), false);
+  assert.equal(hasAdminPermission("support_agent", "moderation.read"), false);
   assert.equal(hasAdminPermission("moderator", "finance.read"), false);
   assert.equal(hasAdminPermission("support_agent", "customers.read"), true);
+  assert.equal(hasAdminPermission("support_agent", "customers.pii.read"), true);
+  assert.equal(hasAdminPermission("support_agent", "customers.privacy.manage"), true);
+  assert.equal(hasAdminPermission("support_agent", "customers.export"), false);
+  assert.equal(hasAdminPermission("support_agent", "reviewers.investigate"), false);
+  assert.equal(hasAdminPermission("analyst", "customers.read"), true);
+  assert.equal(hasAdminPermission("analyst", "customers.export"), true);
+  assert.equal(hasAdminPermission("analyst", "customers.pii.read"), false);
+  assert.equal(hasAdminPermission("moderator", "reviewers.investigate"), true);
   assert.equal(hasAdminPermission("support_agent", "admins.manage"), false);
   assert.equal(hasAdminPermission("verification_officer", "verification.read"), true);
   assert.equal(hasAdminPermission("verification_officer", "finance.read"), false);
@@ -60,6 +81,20 @@ test("role permissions prevent cross-domain access", () => {
   assert.equal(hasAdminPermission("support_agent", "businesses.contacts.read"), true);
   assert.equal(hasAdminPermission("analyst", "businesses.contacts.read"), false);
   assert.equal(hasAdminPermission("verification_officer", "businesses.export"), false);
+});
+
+test("customer identifiers are workspace-scoped and personal data masks safely", () => {
+  assert.deepEqual(customerKeyParts("42:9"), { workspaceId: "42", customerId: "9" });
+  assert.equal(customerKeyParts("42:9:1"), null);
+  assert.equal(customerKeyParts("../9"), null);
+  assert.equal(maskEmail("alice@example.com"), "a•••@example.com");
+  assert.equal(maskEmail(null), "—");
+  assert.equal(maskPhone("+1 (415) 555-0199"), "••••••0199");
+  assert.equal(maskPhone("123"), "••••");
+  assert.equal(parseCustomerPage("3", 1), 3);
+  assert.equal(parseCustomerPage("-1", 1), 1);
+  assert.equal(customerDateFilter(new URLSearchParams("from=2026-12-01"), "from"), "2026-12-01");
+  assert.equal(customerDateFilter(new URLSearchParams("to=2026-02-30"), "to"), null);
 });
 
 test("business data helpers normalize domains and prevent spreadsheet formulas", () => {
